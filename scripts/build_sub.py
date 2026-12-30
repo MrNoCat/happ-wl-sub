@@ -43,6 +43,7 @@ import zipfile
 PROFILE_TITLE = "m3owmeres ⚡Антизаглушка"
 AUTO_REMARK = "🇪🇺 Auto - Самый быстрый ⚡"
 PINNED_XRAY_VERSION = "v26.12.22"
+SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # No country priority (purely fastest HTTPS HEAD <= 400ms), except mandatory 1 USA server
 PREFERRED_COUNTRIES: list[str] = []
 REQUIRED_COUNTRIES: list[str] = ["US"]
@@ -340,7 +341,7 @@ def ensure_xray(explicit_path: str | None = None) -> str:
 def detect_xray_flat_vless(xray_exe: str) -> bool:
     """Xray 26.12+ removed settings.vnext in favor of flat settings."""
     try:
-        out = subprocess.check_output([xray_exe, "version"], text=True, timeout=5)
+        out = subprocess.check_output([xray_exe, "version"], text=True, timeout=5, creationflags=SUBPROCESS_FLAGS)
         m = re.search(r"Xray\s+(\d+)\.(\d+)\.", out)
         if m:
             major, minor = int(m.group(1)), int(m.group(2))
@@ -914,7 +915,7 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
     try:
         # Redirect Xray output to a temp file (never a PIPE) to prevent 64KB pipe buffer deadlocks on Linux
         log_fh = open(log_path, "wb")
-        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=log_fh, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=log_fh, stderr=subprocess.STDOUT, creationflags=SUBPROCESS_FLAGS)
         started = False
         for _ in range(35):
             if proc.poll() is not None:
@@ -1007,7 +1008,7 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
     proc = None
     try:
         # DEVNULL avoids Linux 64KB PIPE deadlock completely
-        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SUBPROCESS_FLAGS)
         started = False
         for _ in range(35):
             if proc.poll() is not None:
@@ -1466,7 +1467,7 @@ def main():
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
             json.dump(dl_cfg, tf)
             dl_cfg_path = tf.name
-        dl_proc = subprocess.Popen([xray_exe, "run", "-c", dl_cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        dl_proc = subprocess.Popen([xray_exe, "run", "-c", dl_cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SUBPROCESS_FLAGS)
         time.sleep(0.4)
         set_http_proxy("http://127.0.0.1:23999")
 
@@ -1685,7 +1686,7 @@ def _run_build(args, xray_exe: str, flat_vless: bool):
             json.dump(cfg_item, tf)
             tmp_cfg = tf.name
         try:
-            res_test = subprocess.run([xray_exe, "run", "-test", "-c", tmp_cfg], capture_output=True, text=True, timeout=10)
+            res_test = subprocess.run([xray_exe, "run", "-test", "-c", tmp_cfg], capture_output=True, text=True, timeout=10, creationflags=SUBPROCESS_FLAGS)
             if res_test.returncode != 0:
                 print(f"ERROR: Self-test failed for entry {idx_c} ({cfg_item.get('remarks')}): {res_test.stdout[:300]}", flush=True)
                 print("Preserving existing live subscription files.", flush=True)
