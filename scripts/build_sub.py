@@ -588,16 +588,26 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
         cfg_path = tf.name
+    log_path = cfg_path + ".log"
 
     proc = None
+    log_fh = None
     try:
-        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # Redirect Xray output to a temp file (never a PIPE) to prevent 64KB pipe buffer deadlocks on Linux
+        log_fh = open(log_path, "wb")
+        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=log_fh, stderr=subprocess.STDOUT)
         started = False
         for _ in range(35):
             if proc.poll() is not None:
-                out_err = proc.stdout.read().decode("utf-8", errors="ignore") if proc.stdout else ""
+                log_fh.close()
+                log_fh = None
+                try:
+                    with open(log_path, "r", encoding="utf-8", errors="ignore") as lf:
+                        out_err = lf.read()
+                except Exception:
+                    out_err = ""
                 m = re.search(r"tag out_(\d+)", out_err)
-                if m and depth < 10:
+                if m and depth < 20:
                     bad_idx = int(m.group(1))
                     cleaned = [n for i, n in enumerate(nodes) if i != bad_idx]
                     return run_xray_screen_batch(xray_exe, cleaned, base_port=base_port, timeout=timeout, depth=depth + 1)
@@ -620,7 +630,7 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
             return []
 
         working = []
-        with ThreadPoolExecutor(max_workers=min(len(nodes), 80)) as ex:
+        with ThreadPoolExecutor(max_workers=min(len(nodes), 60)) as ex:
             fut_map = {
                 ex.submit(proxy_head_https, base_port + idx, GSTATIC_HOST, GSTATIC_PATH, timeout): node
                 for idx, node in enumerate(nodes)
@@ -640,13 +650,19 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
                 proc.wait(timeout=2)
             except Exception:
                 proc.kill()
-        try:
-            os.remove(cfg_path)
-        except Exception:
-            pass
+        if log_fh:
+            try:
+                log_fh.close()
+            except Exception:
+                pass
+        for pth in (cfg_path, log_path):
+            try:
+                os.remove(pth)
+            except Exception:
+                pass
 
 
-def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 25000) -> list[dict]:
+def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 25000, max_probe_ms: float = 1200.0) -> list[dict]:
     if not nodes:
         return []
     cfg = build_xray_bench_config(nodes, base_port)
@@ -656,7 +672,8 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
 
     proc = None
     try:
-        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # DEVNULL avoids Linux 64KB PIPE deadlock completely
+        proc = subprocess.Popen([xray_exe, "run", "-c", cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         started = False
         for _ in range(35):
             if proc.poll() is not None:
@@ -671,25 +688,30 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
         if not started:
             return []
 
+        probe_timeout = max(max_probe_ms / 1000.0, 1.5)
         verified = []
         for idx, node in enumerate(nodes):
             p = base_port + idx
             https_times = []
-            for _ in range(3):
-                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=3.0)
+            # Trial 1: fail fast if dead or way over latency cap
+            dt1, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
+            if dt1 is None:
+                continue
+            https_times.append(dt1)
+            # Trials 2 and 3
+            for _ in range(2):
+                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
                 if dt is not None:
                     https_times.append(dt)
             if len(https_times) < 2:
                 continue
-
-            http_dt, _ = proxy_head_http(p, CF_HOST, CF_PATH, timeout=2.0)
 
             https_times.sort()
             med = https_times[1] if len(https_times) == 3 else round((https_times[0] + https_times[1]) / 2.0, 1)
             item = {k: v for k, v in node.items() if k != "outbound"}
             item["https_head_med"] = med
             item["https_head_min"] = https_times[0]
-            item["http_head_min"] = http_dt
+            item["http_head_min"] = None
             item["https_ok"] = f"{len(https_times)}/3"
             verified.append(item)
 
@@ -900,26 +922,44 @@ def main():
         t0 = time.perf_counter()
         # Rotate port range per batch to avoid Linux TIME_WAIT bind collisions
         batch_base_port = 24000 + (batch_idx % 10) * 100
-        res = run_xray_screen_batch(xray_exe, batch, base_port=batch_base_port, timeout=4.2)
+        res = run_xray_screen_batch(xray_exe, batch, base_port=batch_base_port, timeout=3.2)
         working.extend(res)
         print(f"Batch {batch_idx + 1}/{total_batches}: {len(res)}/{len(batch)} HTTPS HEAD 204 ({time.perf_counter() - t0:.1f}s)", flush=True)
 
     working.sort(key=lambda x: x["screen_https_ms"])
     print(f"Passed Stage 1 HTTPS HEAD: {len(working)}/{len(all_nodes)}", flush=True)
 
-    # Deduplicate by (host, port) before Stage 2 to maximize distinct fast servers tested
+    # Pre-tag country from flags/keywords (zero network) so Stage 2 prioritizes diverse non-RU countries
+    pref_set = set(PREFERRED_COUNTRIES)
     stage2_candidates: list[dict] = []
     seen_hp_stage2: set[tuple[str, int]] = set()
-    for n in working:
-        hp = (n["host"], n["port"])
-        if hp not in seen_hp_stage2:
+    country_counts: dict[str, int] = {}
+    # Pass A: up to 3 fastest candidates per non-RU country (preferred countries first), cap 45
+    for pass_pref_only in (True, False):
+        for n in working:
+            if len(stage2_candidates) >= 45:
+                break
+            hp = (n["host"], n["port"])
+            if hp in seen_hp_stage2:
+                continue
+            flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", n["name"] or "")
+            isos = [flag_to_iso(fl) for fl in flags]
+            non_ru = [c for c in isos if c != "RU"]
+            quick_iso = non_ru[0] if non_ru else (isos[0] if isos else "")
+            if quick_iso in EXCLUDED_COUNTRIES:
+                continue
+            if pass_pref_only and quick_iso not in pref_set:
+                continue
+            if quick_iso and country_counts.get(quick_iso, 0) >= 3:
+                continue
             seen_hp_stage2.add(hp)
+            if quick_iso:
+                country_counts[quick_iso] = country_counts.get(quick_iso, 0) + 1
             stage2_candidates.append(n)
-        if len(stage2_candidates) >= 80:
-            break
 
-    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} distinct servers...", flush=True)
-    verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000)
+    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} diverse servers...", flush=True)
+    max_probe_ms = max(args.max_ms * 2.5, args.fallback_max_ms * 1.5, 1200.0)
+    verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000, max_probe_ms=max_probe_ms)
 
     # Resolve country ISO + clean flag label for every verified node before country-diverse selection
     for n in verified:
