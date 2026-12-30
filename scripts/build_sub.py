@@ -356,14 +356,59 @@ def fetch_text(url: str, timeout: int = 15) -> str:
     return raw
 
 
+# Cloudflare IPv4 ranges and non-whitelist domain suffixes blocked on Russian mobile whitelists
+BLOCKED_NON_WL_NETS = [
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "104.16.0.0/12",
+        "108.162.192.0/18",
+        "131.0.72.0/22",
+        "141.101.64.0/18",
+        "162.158.0.0/15",
+        "172.64.0.0/13",
+        "188.114.96.0/20",
+        "190.93.240.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+    )
+]
+BLOCKED_NON_WL_SUFFIXES = (
+    ".pages.dev",
+    ".workers.dev",
+    ".trycloudflare.com",
+    ".cloudflare.com",
+    ".rkn",
+)
+BLOCKED_NON_WL_EXACT = {"cloudflare.com", "www.cloudflare.com", "fuck.rkn"}
+
+
 def is_valid_public_host(host: str) -> bool:
-    if not host or host.lower() in ("localhost", "example.com", "0.0.0.0"):
+    if not host:
+        return False
+    low = host.lower().strip("[]")
+    if low in ("localhost", "example.com", "0.0.0.0") or low in BLOCKED_NON_WL_EXACT:
+        return False
+    if any(low.endswith(sfx) for sfx in BLOCKED_NON_WL_SUFFIXES):
         return False
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
-        return ip.is_global
+        ip = ipaddress.ip_address(low)
+        if not ip.is_global:
+            return False
+        if isinstance(ip, ipaddress.IPv4Address) and any(ip in net for net in BLOCKED_NON_WL_NETS):
+            return False
+        return True
     except ValueError:
-        return "." in host
+        return "." in low
+
+
+def is_blocked_sni(sni: str) -> bool:
+    low = (sni or "").lower().strip()
+    if not low:
+        return False
+    return low in BLOCKED_NON_WL_EXACT or any(low.endswith(sfx) for sfx in BLOCKED_NON_WL_SUFFIXES)
 
 
 def build_vless_outbound_from_parts(parts: dict, tag: str, flat_vless: bool) -> dict:
@@ -428,6 +473,8 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
 
         flow = getq("flow", "")
         sni = getq("sni", "") or getq("host", "") or host
+        if is_blocked_sni(sni) or is_blocked_sni(getq("host", "")):
+            return None
         fp = getq("fp", "chrome") or "chrome"
         pbk = getq("pbk", "")
         sid = getq("sid", "")
