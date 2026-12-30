@@ -15,6 +15,20 @@ from uuid import UUID
 logger = logging.getLogger(__name__)
 
 AUTO = "Auto — Самый быстрый ⚡"
+HEAD_URL = "https://www.gstatic.com/generate_204"
+HEAD_LABEL = "🇪🇺 Auto - Самый быстрый ⚡"
+HEAD_HEADERS = (
+    "#profile-title: m3owmeres ⚡Антизаглушка\n"
+    "#profile-update-interval: 2\n"
+    "#ping-type: proxy-head\n"
+    "#proxy-ping-mode: keepalive\n"
+    "#proxy-ping-timeout: 10\n"
+    f"#check-url-via-proxy: {HEAD_URL}\n"
+    "#ping-result: time\n"
+    "#subscription-ping-onopen-enabled: 1\n"
+    "#subscription-autoconnect: 1\n"
+    "#subscription-autoconnect-type: lowestdelay\n"
+).encode()
 FORMATS = ("sub.txt", "sub_base64.txt", "sub_auto.json", "sub_auto_x26.json")
 
 
@@ -147,7 +161,7 @@ def parse(line):
     )
     check(all(unicodedata.category(c) not in ("Cc", "Cs", "Cf", "Zl", "Zp") for c in name))
     name = " ".join(name.split())
-    check(name and len(name) <= 100 and name != AUTO)
+    check(name and len(name) <= 100 and name not in (AUTO, HEAD_LABEL))
     check(q.get("security") in ("tls", "reality") and q.setdefault("encryption", "none") == "none")
     q["sni"] = host_name(q.get("sni") or host)
     if q.setdefault("type", "tcp") == "raw":
@@ -167,7 +181,7 @@ def parse(line):
         if "alpn" in q:
             check(set(q["alpn"].split(",")) <= {"h2", "http/1.1"})
     if "fp" in q:
-        check(q["fp"] in ("chrome", "firefox", "safari", "ios", "android", "edge"))
+        check(q["fp"] in ("chrome", "firefox", "safari", "ios", "android", "edge", "qq"))
     if q["type"] == "tcp":
         allowed.add("flow")
         check(q.get("flow", "") in ("", "xtls-rprx-vision", "xtls-rprx-vision-udp443"))
@@ -233,7 +247,7 @@ def config(nodes, name, flat, probe=None):
         cfg["burstObservatory"] = {
             "subjectSelector": ["proxy-"],
             "pingConfig": {
-                "destination": probe + "/health",
+                "destination": HEAD_URL if probe == HEAD_URL else probe + "/health",
                 "connectivity": "",
                 "interval": "15s",
                 "sampling": 3,
@@ -267,9 +281,16 @@ def render(nodes, probe):
     text = "".join(
         n.uri + "#" + quote(label, safe="") + "\n" for n, label in zip(nodes, labels)
     ).encode()
-    files = {"sub.txt": text, "sub_base64.txt": base64.b64encode(text) + b"\n"}
+    header = b""
+    auto_name = AUTO
+    if probe == HEAD_URL:
+        # TXT/Base64 cannot express a balancer. Preserve the original first-node alias.
+        auto_name = HEAD_LABEL
+        header = HEAD_HEADERS
+        text = (nodes[0].uri + "#" + quote(auto_name, safe="") + "\n").encode() + text
+    files = {"sub.txt": header + text, "sub_base64.txt": base64.b64encode(text) + b"\n"}
     for flat, key in enumerate(FORMATS[2:]):
-        items = [config(nodes, AUTO, flat, probe)]
+        items = [config(nodes, auto_name, flat, probe)]
         items.extend(config([n], label, flat) for n, label in zip(nodes, labels))
         files[key] = encode(items)
     return files
@@ -279,6 +300,12 @@ def validate(files, probe):
     # Rebuild from the UTF-8 envelope, detecting omissions, injected fields, stale
     # Auto routes, duplicate endpoints and any disagreement between formats.
     check(set(files) == set(FORMATS))
-    nodes = [parse(line) for line in files["sub.txt"].decode().splitlines()]
-    check(files == render(nodes, origin_url(probe)))
+    raw = files["sub.txt"]
+    if probe == HEAD_URL:
+        check(raw.startswith(HEAD_HEADERS))
+        raw = raw[len(HEAD_HEADERS) :].partition(b"\n")[2]
+    else:
+        probe = origin_url(probe)
+    nodes = [parse(line) for line in raw.decode().splitlines()]
+    check(files == render(nodes, probe))
     return nodes

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from . import xray
+from .profiles import HEAD_URL
 from .quality import Sample, health, reachable
 
 logger = logging.getLogger(__name__)
@@ -98,8 +99,28 @@ class Probe:
             return size * 8 / elapsed / 1e6
 
 
+def head_pair(conn):
+    """Two genuine HEAD requests over the very same CONNECT and TLS session."""
+    target = urlsplit(HEAD_URL)
+    headers = {"Host": target.hostname, "Cache-Control": "no-cache", "Connection": "keep-alive"}
+    sock = None
+    times = []
+    for _ in range(2):
+        begin = time.perf_counter_ns()
+        conn.request("HEAD", target.path, headers=headers)
+        with conn.getresponse() as response:
+            if response.status != 204 or response.read(1):
+                raise BadResponse()
+            if conn.sock is None or (sock is not None and conn.sock is not sock):
+                raise BadResponse()
+            sock = conn.sock
+            times.append((time.perf_counter_ns() - begin) / 1e6)
+    return tuple(times)
+
+
 def measure(nodes, exe, p, origin, quick=False, context=None):
-    if not quick:
+    head = origin == HEAD_URL
+    if not quick and not head:
         p.check_budget(len(nodes))
     probe = Probe(origin, p.timeout, context or ssl.create_default_context())
     ports = {}
@@ -119,9 +140,13 @@ def measure(nodes, exe, p, origin, quick=False, context=None):
 
     def ping(key):
         s = Sample([], [], [], [])
-        for attempt in range(p.quick if quick else p.samples):
+        for attempt in range(p.quick if quick or head else p.samples):
             try:
-                cold, warm = probe.ping(ports[key])
+                if head:
+                    with probe.tunnel(ports[key]) as conn:
+                        cold, warm = head_pair(conn)
+                else:
+                    cold, warm = probe.ping(ports[key])
             except NETWORK_ERRORS as exc:
                 logger.info("%s HEAD %d failed (%s)", key, attempt + 1, type(exc).__name__)
                 cold = warm = None
@@ -136,7 +161,7 @@ def measure(nodes, exe, p, origin, quick=False, context=None):
         for key, s in result.items():
             r = health(s)
             logger.info("%s HTTPS %d/%d", key, r["successes"], r["attempts"])
-            if quick or not reachable(r, p):
+            if head or quick or not reachable(r, p):
                 continue
             for _ in range(p.rounds):
                 for values, size, upload in (

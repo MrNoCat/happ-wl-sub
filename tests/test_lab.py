@@ -142,6 +142,26 @@ class Lab(unittest.TestCase):
         self.assertTrue(all(v and v > 0 for v in s.down + s.up))
         print("Loopback HTTPS via VLESS/TLS", json.dumps(health(s)), "Mbps", s.down, s.up)
 
+    def test_head_over_real_vless_tls(self):
+        from unittest.mock import patch
+
+        from scripts import benchmark
+        from scripts.probe_server import Handler
+
+        url = self.origin + "/health"
+
+        def run():
+            return benchmark.measure(
+                {"local": self.local()}, self.cores[True], self.policy, url, False, self.ctx
+            )["local"]
+
+        with patch.object(benchmark, "HEAD_URL", url):
+            sample = run()
+            self.assertEqual(health(sample)["successes"], self.policy.quick)
+            self.assertEqual(sample.down + sample.up, [])
+            with patch.object(Handler, "do_HEAD", lambda h: h.answer(200)):
+                self.assertEqual(health(run())["successes"], 0)
+
     def test_quick_no_payload_offline_and_online(self):
         from scripts.benchmark import measure
         from scripts.xray import free_port

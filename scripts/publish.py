@@ -11,8 +11,8 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
-from .profiles import FORMATS, check, encode, render, validate
-from .quality import evaluate, health, rank, reachable
+from .profiles import FORMATS, HEAD_URL, check, encode, render, validate
+from .quality import HEAD_LIMIT_MS, evaluate, evaluate_head, health, rank, reachable
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,13 @@ def inspect_bundle(bundle):
     check(len(nodes) == status["selected_count"] == len(status["selected"]))
     for n, item in zip(nodes, status["selected"]):
         check(item["id"] == n.key and item["name"] == n.name and item["qualified"] is True)
+        if status["probe_origin"] == HEAD_URL:
+            check(
+                item["mode"] == "head"
+                and item["attempts"] == item["successes"] == status["policy"]["quick"]
+                and 0 < item["cold_ms"] <= item["cold_max_ms"] < HEAD_LIMIT_MS
+                and 0 < item["latency_ms"] <= item["head_max_ms"] < HEAD_LIMIT_MS
+            )
     check(
         datetime.fromisoformat(status["last_success_utc"])
         < datetime.fromisoformat(status["valid_until_utc"])
@@ -186,7 +193,7 @@ def load_history(path, scope, now):
                 check(isinstance(entry, dict))
                 check(type(entry["successes"]) is int and type(entry["attempts"]) is int)
                 check(0 <= entry["successes"] <= entry["attempts"] <= 100)
-                if entry.get("qualified"):
+                if entry.get("qualified") and entry.get("mode") != "head":
                     check(0 <= entry["performance"] <= 90)
                 if now - timedelta(days=7) <= datetime.fromisoformat(entry["at"]) <= now:
                     recent.setdefault(key, []).append(entry)
@@ -207,8 +214,12 @@ def record(root, samples, p, origin, now, quick):
     rows = {}
     for key, sample in samples.items():
         past = prior.get(key, [])[1 - p.history_size :]
-        row = health(sample) if quick else evaluate(sample, p, past)
-        row.update(at=stamp(now), mode="quick" if quick else "full")
+        if origin == HEAD_URL:
+            row = evaluate_head(sample, p.quick)
+            row.update(at=stamp(now), mode="head")
+        else:
+            row = health(sample) if quick else evaluate(sample, p, past)
+            row.update(at=stamp(now), mode="quick" if quick else "full")
         rows[key] = row
         nodes[key] = past + [row]
         logger.info(
@@ -239,11 +250,18 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
                 "Previous bundle missing, damaged or legacy. It cannot certify any server."
             )
     incumbent = [r["id"] for r in previous.get("selected", [])]
-    chosen = [] if quick else rank(rows, incumbent, p)
+    if origin == HEAD_URL:
+        check(not quick)
+        chosen = sorted(
+            (k for k, r in rows.items() if r["qualified"]),
+            key=lambda k: (rows[k]["latency_ms"], rows[k]["cold_ms"], k),
+        )[: p.limit]
+    else:
+        chosen = [] if quick else rank(rows, incumbent, p)
     if not chosen:
         online = all(k in rows and reachable(rows[k], p) for k in incumbent)
         if previous:
-            previous["stale"] = expired(previous, now)
+            previous["stale"] = origin == HEAD_URL or expired(previous, now)
             if not quick:
                 previous["verification_state"] = "retained"
             elif not online and previous["verification_state"] != "retained":

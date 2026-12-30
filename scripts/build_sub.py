@@ -16,7 +16,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import automation, benchmark, publish, xray
-from scripts.profiles import FORMATS, inventory, origin_url
+from scripts.profiles import FORMATS, HEAD_URL, inventory, origin_url
 from scripts.quality import Policy
 
 logger = logging.getLogger(__name__)
@@ -61,10 +61,11 @@ def run(args):
             with xray.cores(cache) as binaries:
                 xray.verify({k: bundle[k] for k in FORMATS}, binaries)
             summary(root)
-            return 2 if publish.expired(report, now()) else 0
-        if not args.origin:
+            return 2 if report["stale"] or publish.expired(report, now()) else 0
+        use_head = args.mode == "head" or (args.mode in ("auto", "rollback") and not args.origin)
+        if not args.origin and not use_head:
             raise ValueError("Set PROBE_ORIGIN to your controlled HTTPS origin")
-        origin = origin_url(args.origin)
+        origin = HEAD_URL if use_head else origin_url(args.origin)
         raw = os.environ.pop("PUBLIC_VLESS", "")
         if args.sources or not raw:
             path = args.sources or root / "sources.txt"
@@ -72,11 +73,9 @@ def run(args):
         nodes = inventory(raw)
         with (args.config or root / "quality.toml").open("rb") as fp:
             policy = Policy(**tomllib.load(fp))
-        mode = (
-            automation.cycle_mode(root, nodes, policy, origin, now())
-            if args.mode == "auto"
-            else args.mode
-        )
+        mode = args.mode
+        if mode == "auto":
+            mode = "head" if use_head else automation.cycle_mode(root, nodes, policy, origin, now())
 
         def execute(selected):
             quick = selected == "quick"
@@ -92,6 +91,8 @@ def run(args):
                     publish.rollback(root, set(nodes), origin, now(), verify)
                     return 0
                 samples = benchmark.measure(nodes, binaries[True], policy, origin, quick)
+                if selected == "head":
+                    automation.head_summary(samples, policy)
                 return publish.finish(root, nodes, samples, policy, origin, now(), quick, verify)
 
         result = execute(mode)
@@ -111,7 +112,9 @@ def cancel(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--mode", choices=("auto", "quick", "full", "check", "rollback", "status"), default="full"
+        "--mode",
+        choices=("auto", "head", "quick", "full", "check", "rollback", "status"),
+        default="full",
     )
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--sources", type=Path, help="File of approved VLESS URIs")

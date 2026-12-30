@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import publish, xray
 from .profiles import FORMATS, check, origin_url
+from .quality import HEAD_LIMIT_MS, evaluate_head
 
 
 def plan(root, requested, env):
@@ -30,6 +31,8 @@ def plan(root, requested, env):
         raise ValueError("PUBLIC_VLESS requires explicit ENABLE_PUBLIC_SUBSCRIPTIONS=true")
     if not (listed or private):
         raise ValueError("No approved profiles in sources.txt or PUBLIC_VLESS")
+    if requested == "head" or (requested == "auto" and not origin):
+        return "head"
     if not origin:
         raise ValueError("Set PROBE_ORIGIN to your measurement service")
     origin_url(origin)
@@ -100,10 +103,31 @@ def note(text):
             print(text, file=output)
 
 
+def head_summary(samples, policy):
+    def show(value):
+        return "n/a" if value is None else f"{value:.2f}"
+
+    lines = []
+    for i, sample in enumerate(samples.values(), 1):
+        row = evaluate_head(sample, policy.quick)
+        reason = ",".join(row["rejected"]) or "ok"
+        lines.append(
+            f"№{i} {row['successes']}/{policy.quick}, max cold {show(row['cold_max_ms'])} ms, "
+            f"max keepalive {show(row['head_max_ms'])} ms ({reason})"
+        )
+    note(
+        f"### HTTPS HEAD 204 (< {HEAD_LIMIT_MS} ms)\n\n" + "\n".join("- " + line for line in lines)
+    )
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        print("::notice::" + " | ".join(lines))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("plan", "inspect"))
-    parser.add_argument("--mode", choices=("auto", "quick", "full", "inspect"), default="auto")
+    parser.add_argument(
+        "--mode", choices=("auto", "quick", "full", "inspect", "head"), default="auto"
+    )
     args = parser.parse_args()
     root = Path.cwd()
     if args.command == "plan":
@@ -114,8 +138,7 @@ def main():
         if mode == "inspect":
             note(
                 "### Проверка без публикации\n\nВнешние VPN-серверы не опрашиваются. "
-                "Для автоматического выпуска нужны разрешённые URI в \x60sources.txt\x60 и переменная "
-                "\x60PROBE_ORIGIN\x60. Инструкция в README.md, раздел 6."
+                "Для автоматического выпуска нужны разрешённые URI в \x60sources.txt\x60. Инструкция в README.md, раздел 6."
             )
         else:
             note(f"### Проверка разрешённых серверов ({mode})")

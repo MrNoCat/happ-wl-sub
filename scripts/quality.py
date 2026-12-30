@@ -91,6 +91,30 @@ def health(s):
     }
 
 
+HEAD_LIMIT_MS = 400
+
+
+def evaluate_head(s, count):
+    """Strict threshold on each raw measurement, including TLS setup and the warm request."""
+    row = health(s)
+    cold, warm = valid(s.cold), valid(s.warm)
+    errors = []
+    if row["successes"] != count or row["attempts"] != count:
+        errors.append("incomplete")
+    if cold and max(cold) >= HEAD_LIMIT_MS:
+        errors.append("cold")
+    if warm and max(warm) >= HEAD_LIMIT_MS:
+        errors.append("keepalive")
+    row.update(
+        qualified=not errors,
+        rejected=errors,
+        cold_max_ms=max(cold, default=None),
+        head_max_ms=max(warm, default=None),
+        limit_exclusive_ms=HEAD_LIMIT_MS,
+    )
+    return row
+
+
 def reachable(row, p):
     """A spare outside the published set cannot make the active subscription healthy."""
     return (
