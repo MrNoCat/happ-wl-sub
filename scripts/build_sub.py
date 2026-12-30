@@ -443,7 +443,7 @@ def build_vless_outbound_from_parts(parts: dict, tag: str, flat_vless: bool) -> 
     }
 
 
-def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
+def parse_vless(line: str, flat_vless: bool = True, require_wl_tag: bool = False) -> dict | None:
     line = line.strip()
     if not line.startswith("vless://"):
         return None
@@ -457,21 +457,40 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
         if not is_valid_public_host(host):
             return None
 
+        name = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
+        if require_wl_tag:
+            low_name = name.lower()
+            if not any(tag in low_name for tag in ("[wl", "[*cidr]", "wl/", "whitelist", "white")):
+                return None
+
         qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
         getq = lambda k, d="": qs.get(k, [d])[0]
 
         sec = (getq("security", "none") or "none").lower()
         net = (getq("type", "tcp") or "tcp").lower()
-        if net not in ("tcp", "raw", "ws", "grpc", "xhttp", "httpupgrade"):
+        flow = getq("flow", "")
+        alpn_raw = getq("alpn", "")
+
+        # Reject malformed upstream URIs (e.g. alpn=["http/1.1"] with JSON brackets) that break Happ URI import
+        if "[" in alpn_raw or '"' in alpn_raw:
             return None
-        if sec not in ("reality", "tls"):
+
+        # Russia TSPU / mobile whitelist resilience:
+        # Allow VLESS Reality (tcp/raw/grpc/xhttp) OR VLESS TLS+Vision (tcp/raw).
+        # Reject plain TLS+WebSocket (ws/httpupgrade) which passes from US CI runners but is widely blocked in RU.
+        if sec == "reality":
+            if net not in ("tcp", "raw", "grpc", "xhttp"):
+                return None
+        elif sec == "tls":
+            if net not in ("tcp", "raw") or flow not in ("xtls-rprx-vision", "xtls-rprx-vision-udp443"):
+                return None
+        else:
             return None
 
         enc = getq("encryption", "none") or "none"
         if enc != "none":
             return None
 
-        flow = getq("flow", "")
         sni = getq("sni", "") or getq("host", "") or host
         if is_blocked_sni(sni) or is_blocked_sni(getq("host", "")):
             return None
@@ -483,7 +502,6 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
         host_hdr = getq("host", "")
         service_name = getq("serviceName", "")
         mode = getq("mode", "")
-        alpn_raw = getq("alpn", "")
 
         if sec == "reality":
             if not pbk or len(pbk) < 30:
@@ -554,7 +572,6 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
             "stream": stream,
         }
         outbound = build_vless_outbound_from_parts(parts, "tmp", flat_vless=flat_vless)
-        name = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
         return {
             "raw": line,
             "base_uri": line.split("#", 1)[0],
@@ -898,9 +915,9 @@ def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
             "pingConfig": {
                 "destination": GSTATIC_URL,
                 "connectivity": "",
-                "interval": "30s",
-                "sampling": 3,
-                "timeout": "3s",
+                "interval": "15s",
+                "sampling": 2,
+                "timeout": "2s",
             },
         },
         "routing": {
@@ -1012,11 +1029,13 @@ def main():
 
     for url in source_urls:
         short_name = "/".join(url.split("/")[-3:])
+        # Mixed mirrors (like PulseProxy) must have explicit [WL or [*CIDR] tags so non-WL nodes cannot leak in
+        require_wl_tag = "pulseproxy" in url.lower()
         try:
             text = fetch_text(url, timeout=15)
             added = 0
             for line in text.splitlines():
-                parsed = parse_vless(line, flat_vless=flat_vless)
+                parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=require_wl_tag)
                 if parsed and parsed["base_uri"] not in seen_uris:
                     seen_uris.add(parsed["base_uri"])
                     parsed["source"] = short_name
