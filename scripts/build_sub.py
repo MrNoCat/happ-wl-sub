@@ -40,13 +40,109 @@ import urllib.request
 import zipfile
 
 
-PROFILE_TITLE_TEMPLATE = "⚡ Антизаглушка ≤{max_ms}ms"
-AUTO_REMARK = "Auto - Самый быстрый ⚡"
+PROFILE_TITLE = "m3owmeres ⚡Антизаглушка"
+AUTO_REMARK = "🇪🇺 Auto - Самый быстрый ⚡"
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
 GSTATIC_URL = f"https://{GSTATIC_HOST}{GSTATIC_PATH}"
 CF_HOST = "cp.cloudflare.com"
 CF_PATH = "/generate_204"
+
+COUNTRY_NAMES: dict[str, str] = {
+    "AE": "UAE",
+    "AM": "Armenia",
+    "AT": "Austria",
+    "AU": "Australia",
+    "BE": "Belgium",
+    "BG": "Bulgaria",
+    "BR": "Brazil",
+    "BY": "Belarus",
+    "CA": "Canada",
+    "CH": "Switzerland",
+    "CY": "Cyprus",
+    "CZ": "Czechia",
+    "DE": "Germany",
+    "DK": "Denmark",
+    "EE": "Estonia",
+    "ES": "Spain",
+    "EU": "Europe",
+    "FI": "Finland",
+    "FR": "France",
+    "GB": "United Kingdom",
+    "GE": "Georgia",
+    "GR": "Greece",
+    "HK": "Hong Kong",
+    "HU": "Hungary",
+    "IE": "Ireland",
+    "IL": "Israel",
+    "IN": "India",
+    "IS": "Iceland",
+    "IT": "Italy",
+    "JP": "Japan",
+    "KR": "South Korea",
+    "KZ": "Kazakhstan",
+    "LT": "Lithuania",
+    "LU": "Luxembourg",
+    "LV": "Latvia",
+    "MD": "Moldova",
+    "NL": "Netherlands",
+    "NO": "Norway",
+    "PL": "Poland",
+    "PT": "Portugal",
+    "RO": "Romania",
+    "RS": "Serbia",
+    "RU": "Russia",
+    "SE": "Sweden",
+    "SG": "Singapore",
+    "SK": "Slovakia",
+    "TR": "Turkey",
+    "UA": "Ukraine",
+    "US": "USA",
+}
+
+
+def iso_to_flag(code: str) -> str:
+    code = code.upper()
+    if len(code) != 2 or not code.isalpha():
+        return "🌐"
+    return chr(0x1F1E6 + ord(code[0]) - ord("A")) + chr(0x1F1E6 + ord(code[1]) - ord("A"))
+
+
+def flag_to_iso(flag: str) -> str:
+    return "".join(chr(ord(c) - 0x1F1E6 + ord("A")) for c in flag)
+
+
+def extract_country_label(raw_name: str, host: str) -> str:
+    """Return ONLY '<flag_emoji> <CountryName>' so Happ renders the circular flag icon cleanly."""
+    flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_name or "")
+    chosen_iso: str | None = None
+    if flags:
+        isos = [flag_to_iso(fl) for fl in flags]
+        # On relay/Anycast nodes listing e.g. '🇱🇻 🇷🇺', prefer the non-RU exit country flag
+        non_ru = [c for c in isos if c != "RU"]
+        chosen_iso = non_ru[0] if non_ru else isos[0]
+
+    geo_country_name: str | None = None
+    if not chosen_iso:
+        # Fallback: GeoIP lookup on host/IP
+        try:
+            ip_str = socket.gethostbyname(host)
+            req = urllib.request.Request(
+                f"http://ip-api.com/json/{ip_str}?fields=countryCode,country",
+                headers={"User-Agent": "happ-wl-sub/2.0"},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if data.get("countryCode"):
+                    chosen_iso = str(data["countryCode"]).upper()
+                    geo_country_name = data.get("country")
+        except Exception:
+            pass
+
+    if chosen_iso:
+        name = COUNTRY_NAMES.get(chosen_iso) or geo_country_name or chosen_iso
+        return f"{iso_to_flag(chosen_iso)} {name}"
+    return "🇪🇺 Europe"
 
 
 def ensure_xray(explicit_path: str | None = None) -> str:
@@ -531,9 +627,6 @@ def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
 
     return {
         "remarks": AUTO_REMARK,
-        "meta": {
-            "serverDescription": f"Автовыбор самой быстрой антизаглушки из {len(selected)} (leastPing)",
-        },
         "log": {"loglevel": "warning"},
         "dns": build_happ_json_dns(),
         "inbounds": build_happ_json_inbounds(),
@@ -578,9 +671,6 @@ def build_single_node_config(node: dict, label: str, flat_vless: bool) -> dict:
     outbound = build_vless_outbound_from_parts(node["parts"], "proxy", flat_vless=flat_vless)
     return {
         "remarks": label,
-        "meta": {
-            "serverDescription": f"HTTPS HEAD {int(round(node['https_head_med']))}ms · {node['security'].upper()}/{node['type']}",
-        },
         "log": {"loglevel": "warning"},
         "dns": build_happ_json_dns(),
         "inbounds": build_happ_json_inbounds(),
@@ -755,14 +845,10 @@ def main():
         print(f"WARNING: 0 nodes qualified. Preserving existing subscription files.", flush=True)
         return
 
-    # Build concise display labels (Happ truncates URI titles at ~30 chars)
-    labels: list[str] = []
-    for idx, n in enumerate(selected, 1):
-        clean_name = re.sub(r"\s+", " ", n["name"]).strip()
-        short_clean = clean_name[:20].strip()
-        labels.append(f"⚡ {int(round(n['https_head_med']))}ms | {short_clean}")
+    # Build clean labels: ONLY country flag (first, for Happ icon) + country name
+    labels: list[str] = [extract_country_label(n["name"], n["host"]) for n in selected]
 
-    # 1 & 2. Happ JSON Array subscriptions with real dynamic "Auto - Самый быстрый ⚡" (leastPing) FIRST
+    # 1 & 2. Happ JSON Array subscriptions with real dynamic "🇪🇺 Auto - Самый быстрый ⚡" (leastPing) FIRST
     json_vnext = build_happ_json_subscription(selected, labels, flat_vless=False)
     with open(args.output_json, "w", encoding="utf-8", newline="\n") as f:
         json.dump(json_vnext, f, ensure_ascii=False, indent=2)
@@ -774,25 +860,20 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
-    profile_title = PROFILE_TITLE_TEMPLATE.format(max_ms=int(args.max_ms))
-    title_b64 = base64.b64encode(profile_title.encode("utf-8")).decode("ascii")
     header_lines = [
-        f"#profile-title: base64:{title_b64}",
+        f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
         "#ping-type: proxy-head",
         f"#check-url-via-proxy: {GSTATIC_URL}",
         "#subscription-autoconnect: 1",
         "#subscription-autoconnect-type: lowestdelay",
         "#subscription-userinfo: upload=0; download=0; total=0; expire=0",
-        f"#announce: Обновлено {now_iso} | HTTPS HEAD <= {int(args.max_ms)}ms ({len(selected)}/{args.limit}) + Auto",
     ]
 
     vless_lines = []
     if selected:
-        # Always FIRST in sub.txt: "Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
-        best = selected[0]
-        auto_desc = f"Топ-1 сейчас: {int(round(best['https_head_med']))}ms ({best['name'][:24]})"
-        vless_lines.append(rename_vless_uri(best["base_uri"], AUTO_REMARK, description=auto_desc))
+        # Always FIRST in sub.txt: "🇪🇺 Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
+        vless_lines.append(rename_vless_uri(selected[0]["base_uri"], AUTO_REMARK))
 
     for n, label in zip(selected, labels):
         vless_lines.append(rename_vless_uri(n["base_uri"], label))

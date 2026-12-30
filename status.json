@@ -1,13 +1,13 @@
 {
-  "updated_at_utc": "2026-12-30T03:13:12Z",
+  "updated_at_utc": "2026-12-30T03:22:58Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
   "limit": 8,
   "total_parsed": 967,
-  "stage1_working": 30,
-  "stage2_verified": 14,
+  "stage1_working": 29,
+  "stage2_verified": 10,
   "selected_count": 8,
-  "auto_server_name": "Auto - Самый быстрый ⚡",
+  "auto_server_name": "🇪🇺 Auto - Самый быстрый ⚡",
   "sources": {
     "wl/main/vless_universal.txt": 54,
     "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt": 107,
@@ -18,39 +18,27 @@
   },
   "selected": [
     {
+      "name": "🇫🇷 France — #16",
+      "host": "82.202.177.156",
+      "port": 443,
+      "security": "reality",
+      "type": "grpc",
+      "sni": "api-02.cloudcdn.pw",
+      "https_head_med_ms": 177.6,
+      "https_head_min_ms": 166.1,
+      "http_head_min_ms": 82.4,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
       "name": "🇫🇷 France — #15",
       "host": "82.202.177.155",
       "port": 443,
       "security": "reality",
       "type": "grpc",
       "sni": "api-01.maxcdn.lc",
-      "https_head_med_ms": 183.8,
-      "https_head_min_ms": 182.7,
-      "http_head_min_ms": 97.5,
-      "source": "wl/main/vless_universal.txt"
-    },
-    {
-      "name": "🇷🇺 Russia [*CIDR] VK",
-      "host": "185.130.115.122",
-      "port": 443,
-      "security": "tls",
-      "type": "tcp",
-      "sni": "ru.reddotcorp.org",
-      "https_head_med_ms": 184.7,
-      "https_head_min_ms": 160.2,
-      "http_head_min_ms": 144.1,
-      "source": "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt"
-    },
-    {
-      "name": "🇫🇷 France — #18",
-      "host": "82.202.180.131",
-      "port": 443,
-      "security": "reality",
-      "type": "grpc",
-      "sni": "api-08.maxcdn.cx",
-      "https_head_med_ms": 192.6,
-      "https_head_min_ms": 177.4,
-      "http_head_min_ms": 97.2,
+      "https_head_med_ms": 185.2,
+      "https_head_min_ms": 177.1,
+      "http_head_min_ms": 88.1,
       "source": "wl/main/vless_universal.txt"
     },
     {
@@ -60,34 +48,10 @@
       "security": "reality",
       "type": "raw",
       "sni": "kookas.fi",
-      "https_head_med_ms": 196.9,
-      "https_head_min_ms": 195.3,
-      "http_head_min_ms": 142.2,
+      "https_head_med_ms": 185.2,
+      "https_head_min_ms": 178.9,
+      "http_head_min_ms": 127.0,
       "source": "wl/main/vless_universal.txt"
-    },
-    {
-      "name": "🇫🇷 France — #16",
-      "host": "82.202.177.156",
-      "port": 443,
-      "security": "reality",
-      "type": "grpc",
-      "sni": "api-02.cloudcdn.pw",
-      "https_head_med_ms": 200.4,
-      "https_head_min_ms": 197.0,
-      "http_head_min_ms": 122.2,
-      "source": "wl/main/vless_universal.txt"
-    },
-    {
-      "name": "🌐 Anycast-IP | 🇱🇻 🇷🇺 | [*CIDR] t.me/rjsxrd",
-      "host": "193.233.89.39",
-      "port": 443,
-      "security": "reality",
-      "type": "tcp",
-      "sni": "biliberda.spectrus.space",
-      "https_head_med_ms": 206.6,
-      "https_head_min_ms": 203.7,
-      "http_head_min_ms": 205.3,
-      "source": "githubmirror/bypass/bypass-1.txt"
     },
     {
       "name": "🇳🇴 Norway | 🌐 | [*CIDR]",
@@ -96,9 +60,9 @@
       "security": "reality",
       "type": "grpc",
       "sni": "id.vk.com",
-      "https_head_med_ms": 250.1,
-      "https_head_min_ms": 247.5,
-      "http_head_min_ms": 117.9,
+      "https_head_med_ms": 238.8,
+      "https_head_min_ms": 227.0,
+      "http_head_min_ms": null,
       "source": "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt"
     },
     {
@@ -108,9 +72,45 @@
       "security": "reality",
       "type": "raw",
       "sni": "major.astmatik.xyz",
-      "https_head_med_ms": 274.2,
-      "https_head_min_ms": 260.0,
-      "http_head_min_ms": 225.6,
+      "https_head_med_ms": 275.7,
+      "https_head_min_ms": 263.5,
+      "http_head_min_ms": 192.2,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
+      "name": "🇬🇧 United Kingdom | 🌐 | [*CIDR]",
+      "host": "160.5.211.223",
+      "port": 443,
+      "security": "reality",
+      "type": "tcp",
+      "sni": "cdn9283gf.quietharbor.party",
+      "https_head_med_ms": 294.5,
+      "https_head_min_ms": 286.6,
+      "http_head_min_ms": 211.2,
+      "source": "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt"
+    },
+    {
+      "name": "🇷🇺 Russia [*CIDR] VK",
+      "host": "185.130.115.122",
+      "port": 443,
+      "security": "tls",
+      "type": "tcp",
+      "sni": "ru.reddotcorp.org",
+      "https_head_med_ms": 314.0,
+      "https_head_min_ms": 158.8,
+      "http_head_min_ms": 142.8,
+      "source": "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt"
+    },
+    {
+      "name": "🇳🇱 The Netherlands — #38",
+      "host": "185.86.145.82",
+      "port": 4252,
+      "security": "reality",
+      "type": "raw",
+      "sni": "s3.yandexcloud.net",
+      "https_head_med_ms": 364.9,
+      "https_head_min_ms": 361.9,
+      "http_head_min_ms": 281.7,
       "source": "wl/main/vless_universal.txt"
     }
   ]
