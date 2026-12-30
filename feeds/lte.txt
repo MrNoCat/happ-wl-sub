@@ -1,0 +1,13 @@
+#profile-title: m3owmeres ⚡Антиз LTE
+#profile-update-interval: 2
+#ping-type: proxy-head
+#proxy-ping-mode: keepalive
+#proxy-ping-timeout: 10
+#check-url-via-proxy: https://www.gstatic.com/generate_204
+#ping-result: time
+#subscription-ping-onopen-enabled: 1
+#fragmentation-enable: false
+#noises-enable: false
+#subscription-autoconnect: 1
+#subscription-autoconnect-type: lowestdelay
+#subscription-userinfo: upload=0; download=0; total=0; expire=0

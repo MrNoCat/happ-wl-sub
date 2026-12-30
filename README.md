@@ -1,23 +1,27 @@
-# ⚡ Fast Happ Whitelist Subscription (`happ-wl-sub`)
+# ⚡ VPN Subscription Platform for Happ & Incy (`happ-wl-sub` v2)
 
-Автоматическая сборка подписки для **Happ** из публичных VLESS-антизаглушек (обход «белых списков»), проверенных через официальное ядро **Xray-core** реальным **Proxy `HTTPS HEAD` ≤ 400 мс** (`https://www.gstatic.com/generate_204`), до **8 уникальных серверов** + сервер **`Auto - Самый быстрый ⚡`** всегда первым в списке.
+Модульная система мониторинга, строгой проверки, взвешенного ранжирования и атомарной публикации VPN-подписок для **Happ** и **Incy**, ориентированная на пользователей из России.
 
-## Какую ссылку добавить в Happ
+## Готовые ссылки на подписки (GitHub Raw)
 
-В репозитории автоматически обновляются три варианта подписки — выберите подходящий:
+> Все ссылки обратной совместимости в корне репозитория полностью сохранены.
 
-1. **`sub_auto_x26.json`** *(рекомендуется для актуального Happ с Xray 26.12+)* — **настоящий динамический `Auto - Самый быстрый ⚡`** на базе Xray `burstObservatory` + балансировщика `leastPing`: каждые 30 сек сам замеряет пинг по всем 8 антизаглушкам и мгновенно переключает трафик на самую быструю рабочую (плюс ниже в списке доступны все 8 серверов по отдельности):
-   ```text
-   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub_auto_x26.json
-   ```
-2. **`sub_auto.json`** *(для Happ со встроенным Xray 25–26.11, если `sub_auto_x26.json` выдаст ошибку формата)* — тот же динамический `Auto - Самый быстрый ⚡` (`leastPing`) + 8 серверов, но в классическом формате `settings.vnext`:
-   ```text
-   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub_auto.json
-   ```
-3. **`sub.txt`** *(универсальный VLESS-формат — работает на абсолютно любой версии Happ и применяет ваши правила маршрутизации Happ)* — первой строкой всегда идёт `Auto - Самый быстрый ⚡` (автоматически указывает на №1 по замерам), ниже 8 быстрых узлов, плюс вшиты директивы `#ping-type: proxy-head` и `#subscription-autoconnect-type: lowestdelay`:
-   ```text
-   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub.txt
-   ```
+### Основные (корневые, обратная совместимость)
+- **Happ / Incy URI (универсальная):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/sub.txt`
+- **Base64:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/sub_base64.txt`
+- **Xray 26.12+ JSON (с динамическим Auto failover `leastPing`):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/sub_auto_x26.json`
+- **Xray ≤26.11 Legacy JSON:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/sub_auto.json`
 
-## Автообновление 24/7
-GitHub Actions (`.github/workflows/update-sub.yml`) каждые **2 часа** перепроверяет все источники из `sources.txt` и обновляет подписки. Также можно запустить вручную во вкладке **Actions** → *Run workflow* (параметры `max_ms` и `limit`) или локально на ПК файлом `update_local_and_push.bat`.
+### 7 специализированных фидов (`feeds/`)
+Для каждого фида доступны 4 формата: `.txt` (URI), `_b64.txt` (Base64), `_x26.json` (Xray 26.12+), `_legacy.json` (Xray ≤26.11):
+- **Основная:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/main.txt`
+- **Только быстрые (≤ 200 мс):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/fast.txt`
+- **Только стабильные (Healthy, 0 обрывов, низкий jitter):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/stable.txt`
+- **VLESS:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/vless.txt`
+- **Hysteria2:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/hysteria2.txt`
+- **LTE (только реально проверенные в LTE-сети):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/lte.txt`
+- **Auto — Самый быстрый ⚡:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/auto_x26.json`
+
+### Мониторинг и документация
+- Живой отчёт: [`report.md`](report.md) и телеметрия [`status.json`](status.json)
+- Подробная инструкция по развёртыванию (Windows, RU VPS, Docker, LTE-агент): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)

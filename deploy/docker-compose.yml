@@ -1,0 +1,26 @@
+services:
+  updater:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: vpn-sub-updater
+    restart: unless-stopped
+    environment:
+      VPN_SUB_PROBE_ID: "ru-vps-main"
+      VPN_SUB_NETWORK_TYPE: "home"
+      VPN_SUB_MAX_MS: "400"
+    volumes:
+      - ../:/app
+    command: ["python3", "-m", "vpn_sub", "--repo-dir", "/app", "daemon"]
+
+  http:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: vpn-sub-http
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ../:/app
+    command: ["python3", "-m", "vpn_sub", "--repo-dir", "/app", "serve", "--host", "0.0.0.0", "--port", "8080"]

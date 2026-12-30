@@ -1,0 +1,9 @@
+{
+  "_comment": "Скопируйте в config/private_sources.local.json (файл в .gitignore и не попадает в git). Добавляйте только собственные VPS или авторизованные подписки.",
+  "subscription_urls": [
+    "https://example.your-vps.com/sub/your-authorized-token"
+  ],
+  "direct_uris": [
+    "vless://00000000-0000-0000-0000-000000000000@your-vps.example.com:443?encryption=none&security=reality&type=tcp&flow=xtls-rprx-vision&sni=yandex.ru&fp=chrome&pbk=REPLACE_WITH_YOUR_PBK#My-VPS"
+  ]
+}

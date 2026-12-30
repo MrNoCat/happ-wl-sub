@@ -1,0 +1,17 @@
+[Unit]
+Description=Happ/Incy Russian VPN Subscription Monitoring & Publishing Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/happ-wl-sub
+Environment=PYTHONUNBUFFERED=1
+Environment=VPN_SUB_PROBE_ID=ru-vps-systemd
+Environment=VPN_SUB_NETWORK_TYPE=home
+ExecStart=/usr/bin/python3 -m vpn_sub --repo-dir /opt/happ-wl-sub daemon
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

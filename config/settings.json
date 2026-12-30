@@ -1,0 +1,50 @@
+{
+  "profile_title": "m3owmeres ⚡Антизаглушка",
+  "auto_remark": "🇪🇺 Auto — Самый быстрый ⚡",
+  "probe_id": "ru-home-pc",
+  "network_type": "home",
+  "pinned_xray_version": "v26.12.22",
+  "sources_file": "sources.txt",
+  "private_sources_file": "config/private_sources.local.json",
+  "state_db_path": "state.db",
+  "feeds_dir": "feeds",
+  "check_url": "https://www.gstatic.com/generate_204",
+  "max_source_bytes": 5242880,
+  "per_source_cap": 350,
+  "max_total_main_servers": 20,
+  "country_slot_order": ["NL", "DE", "EE", "CH", "SE", "PL", "FI"],
+  "enable_speedtest": true,
+  "allow_public_cloudflare_ips": false,
+  "schedule": {
+    "source_refresh_sec": 3600,
+    "availability_check_sec": 7200,
+    "unavailable_recheck_sec": 1800,
+    "quarantine_cooldown_sec": 21600,
+    "speedtest_refresh_sec": 7200,
+    "rating_recalc_sec": 1800,
+    "publish_sec": 7200
+  },
+  "concurrency": {
+    "initial_batch_size": 30,
+    "min_batch_size": 10,
+    "max_batch_size": 45,
+    "source_fetch_workers": 6,
+    "max_requests_per_host_sec": 2.0
+  },
+  "quality": {
+    "max_latency_ms": 400.0,
+    "fast_latency_ms": 200.0,
+    "stable_min_uptime_pct": 95.0,
+    "stable_max_jitter_ms": 40.0,
+    "probes_per_server": 3,
+    "recovery_consecutive_ok": 2,
+    "degraded_fail_threshold": 1,
+    "unavailable_fail_threshold": 2,
+    "quarantine_fail_threshold": 4,
+    "auto_flap_margin": 5.0,
+    "speed_download_bytes": 131072,
+    "speed_upload_bytes": 32768,
+    "speed_timeout_sec": 4.5,
+    "cold_max_ms": 3200.0
+  }
+}

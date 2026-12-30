@@ -1,13 +1,21 @@
-# Публичные списки VLESS с обходом «белых списков» РФ (антизаглушки)
-# Недоступные или временно пустые URL пропускаются автоматически
-https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt
-https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
-https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt
-https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
-https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt
-https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt
-https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
-https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/source/config/storage.json
-https://etoneya.su/whitelist
-https://raw.githubusercontent.com/hussaroff/lte-universal-checked/main/whitelist.txt
-https://raw.githubusercontent.com/flaafix/AetrisVPN-white-list-lite/main/AetrisVPN.txt
+# Публичные легальные источники VPN-конфигураций (обновляются автоматически)
+# Формат: tier|https://... (tier = whitelist или public)
+# Приватные VPS и авторизованные подписки добавляйте в config/private_sources.local.json (в .gitignore)
+
+whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt
+whitelist|https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
+whitelist|https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt
+whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
+whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt
+whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt
+whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
+whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/source/config/storage.json
+whitelist|https://etoneya.su/whitelist
+whitelist|https://raw.githubusercontent.com/hussaroff/lte-universal-checked/main/whitelist.txt
+whitelist|https://raw.githubusercontent.com/flaafix/AetrisVPN-white-list-lite/main/AetrisVPN.txt
+
+# Проверенные открытые списки с поддержкой VLESS Reality/XHTTP/WS, Hysteria2, Trojan TLS, Shadowsocks
+public|https://raw.githubusercontent.com/flaafix/AetrisVPN-black-list/main/configs.txt
+public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt
+public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt
+public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_SS%2BAll_RUS.txt

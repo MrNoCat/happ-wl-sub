@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Silent Windows/local auto-updater for happ-wl-sub.
+Silent Windows/local auto-updater for happ-wl-sub (`vpn_sub` platform).
 
-- Auto-detects the active physical network interface (Ethernet / Wi-Fi) to bypass any active VPN TUN (e.g. happ-xray)
-- Runs build_sub.py with --interface <iface> so all Xray HTTPS HEAD benchmarks go directly through the Russian ISP
-- Commits and pushes updated subscription files to GitHub through a temporary direct-interface freedom proxy
-  so git push succeeds even while Happ VPN is active or disconnected/stalled
-- Uses CREATE_NO_WINDOW so scheduled background runs via pythonw.exe never flash console windows
+- Auto-detects active physical network interface (Ethernet / Wi-Fi) to bypass any active VPN TUN (e.g. happ-xray)
+- Executes `python -m vpn_sub run` with strict <= 400ms HTTPS HEAD, speedtest, SQLite FSM, and 7-feed atomic publish
+- Masks all secrets/keys in auto_update.log
+- Commits & pushes updated subscription files + feeds/ + report.md through a temporary direct-interface freedom proxy
+- Uses CREATE_NO_WINDOW so Windows Task Scheduler (`pythonw.exe`) never flashes console windows
 """
 
 from datetime import datetime, timezone
@@ -17,8 +17,12 @@ import sys
 import tempfile
 import time
 
-
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_DIR not in sys.path:
+    sys.path.insert(0, REPO_DIR)
+
+from vpn_sub.security import mask_secrets
+
 XRAY_EXE = os.path.join(REPO_DIR, "xray_bin", "xray.exe")
 LOG_PATH = os.path.join(REPO_DIR, "auto_update.log")
 LOCK_PATH = os.path.join(REPO_DIR, "auto_update.lock")
@@ -28,18 +32,20 @@ VPN_IFACE_KEYWORDS = (
     "sing", "clash", "v2ray", "nekobox", "amnezia", "zerotier",
     "tailscale", "vethernet", "loopback", "radmin", "hamachi",
 )
-SUB_FILES = [
+PUBLISH_PATHS = [
     "sub.txt",
     "sub_base64.txt",
     "sub_auto.json",
     "sub_auto_x26.json",
     "status.json",
+    "report.md",
+    "feeds",
 ]
 
 
 def log(msg: str):
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    line = f"[{ts}] {msg}"
+    line = f"[{ts}] {mask_secrets(msg)}"
     try:
         if os.path.isfile(LOG_PATH) and os.path.getsize(LOG_PATH) > 300_000:
             with open(LOG_PATH, "r", encoding="utf-8", errors="ignore") as rf:
@@ -58,7 +64,7 @@ def log(msg: str):
 
 
 def detect_physical_interface() -> str | None:
-    """Detect the active physical IPv4 interface (with real default gateway, ignoring VPN TUN adapters)."""
+    """Detect the active physical IPv4 interface (ignoring VPN TUN/TAP adapters)."""
     ps_cmd = (
         "Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue "
         "| Where-Object { $_.NextHop -and $_.NextHop -ne '0.0.0.0' } "
@@ -73,12 +79,10 @@ def detect_physical_interface() -> str | None:
             timeout=10,
             creationflags=SUBPROCESS_FLAGS,
         )
-        candidates = [line.strip() for line in res.stdout.splitlines() if line.strip()]
-        for alias in candidates:
-            low = alias.lower()
-            if any(kw in low for kw in VPN_IFACE_KEYWORDS):
-                continue
-            return alias
+        for line in res.stdout.splitlines():
+            alias = line.strip()
+            if alias and not any(kw in alias.lower() for kw in VPN_IFACE_KEYWORDS):
+                return alias
     except Exception as e:
         log(f"Interface auto-detect warning: {e}")
     return None
@@ -104,8 +108,7 @@ def run_git(args: list[str], proxy_url: str | None = None, timeout: int = 45) ->
 def acquire_lock() -> bool:
     if os.path.isfile(LOCK_PATH):
         try:
-            age = time.time() - os.path.getmtime(LOCK_PATH)
-            if age < 1200:
+            if time.time() - os.path.getmtime(LOCK_PATH) < 1200:
                 return False
         except Exception:
             pass
@@ -132,27 +135,26 @@ def main() -> int:
 
     try:
         iface = detect_physical_interface()
-        log(f"=== Starting scheduled update (interface={iface or 'default'}) ===")
+        log(f"=== Starting scheduled vpn_sub update (interface={iface or 'default'}) ===")
 
         py_exe = sys.executable
-        # Use python.exe if running under pythonw.exe so child output is captured cleanly without windows
         if py_exe.lower().endswith("pythonw.exe"):
-            candidate = py_exe[:-len("pythonw.exe")] + "python.exe"
+            candidate = py_exe[: -len("pythonw.exe")] + "python.exe"
             if os.path.isfile(candidate):
                 py_exe = candidate
 
         cmd = [
             py_exe,
             "-u",
-            os.path.join(REPO_DIR, "scripts", "build_sub.py"),
-            "--sources", os.path.join(REPO_DIR, "sources.txt"),
-            "--output", os.path.join(REPO_DIR, "sub.txt"),
-            "--output-b64", os.path.join(REPO_DIR, "sub_base64.txt"),
-            "--output-json", os.path.join(REPO_DIR, "sub_auto.json"),
-            "--output-json-x26", os.path.join(REPO_DIR, "sub_auto_x26.json"),
-            "--status", os.path.join(REPO_DIR, "status.json"),
-            "--max-ms", "400",
-            "--limit", "8",
+            "-m",
+            "vpn_sub",
+            "--repo-dir",
+            REPO_DIR,
+            "run",
+            "--max-ms",
+            "400",
+            "--network-type",
+            "home",
         ]
         if os.path.isfile(XRAY_EXE):
             cmd.extend(["--xray", XRAY_EXE])
@@ -169,19 +171,19 @@ def main() -> int:
             text=True,
             encoding="utf-8",
             errors="ignore",
-            timeout=300,
+            timeout=420,
             env=env,
             creationflags=SUBPROCESS_FLAGS,
         )
         for line in res.stdout.splitlines():
-            if any(k in line for k in ("Verified total", "Selected", "  #", "Self-test", "Saved", "WARNING", "ERROR")):
+            if any(k in line for k in ("[RUN", "[SOURCES]", "[STAGE1]", "[STAGE2]", "[DONE]", "  - ", "[WARN]", "ERROR")):
                 log("  " + line)
         if res.returncode != 0:
-            log(f"ERROR: build_sub.py exited with {res.returncode}: {res.stderr[-400:]}")
+            log(f"ERROR: vpn_sub exited with {res.returncode}: {res.stderr[-400:]}")
             return res.returncode
 
-        # Stage only subscription output files
-        add_res = run_git(["add"] + SUB_FILES)
+        existing_paths = [p for p in PUBLISH_PATHS if os.path.exists(os.path.join(REPO_DIR, p))]
+        add_res = run_git(["add"] + existing_paths)
         if add_res.returncode != 0:
             log(f"ERROR: git add failed: {add_res.stderr.strip()}")
             return add_res.returncode
@@ -192,12 +194,11 @@ def main() -> int:
             return 0
 
         now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        commit_res = run_git(["commit", "-m", f"chore: auto-update RU-verified fast sub ({now_utc})"])
+        commit_res = run_git(["commit", "-m", f"chore: auto-update RU-verified multi-feed sub ({now_utc})"])
         if commit_res.returncode != 0:
             log(f"ERROR: git commit failed: {commit_res.stderr.strip()} {commit_res.stdout.strip()}")
             return commit_res.returncode
 
-        # Push through a temporary direct-interface Xray freedom proxy so Happ VPN TUN cannot block git push
         proxy_proc = None
         proxy_cfg_path = None
         proxy_url = None
@@ -239,7 +240,7 @@ def main() -> int:
                 log(f"ERROR: git push failed: {push_res.stderr.strip()}")
                 return push_res.returncode
 
-            log(f"SUCCESS: pushed updated subscription ({now_utc}).")
+            log(f"SUCCESS: pushed updated multi-feed subscription ({now_utc}).")
             return 0
         finally:
             if proxy_proc and proxy_proc.poll() is None:
@@ -248,7 +249,7 @@ def main() -> int:
                     proxy_proc.wait(timeout=2)
                 except Exception:
                     proxy_proc.kill()
-            if proxy_cfg_path:
+            if proxy_cfg_path and os.path.exists(proxy_cfg_path):
                 try:
                     os.remove(proxy_cfg_path)
                 except Exception:

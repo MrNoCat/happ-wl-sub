@@ -1,6 +1,6 @@
 [
   {
-    "remarks": "🇪🇺 Auto - Самый быстрый ⚡",
+    "remarks": "🇪🇺 Auto — Самый быстрый ⚡",
     "log": {
       "loglevel": "warning"
     },
@@ -86,11 +86,11 @@
         "settings": {
           "vnext": [
             {
-              "address": "185.86.147.66",
-              "port": 4443,
+              "address": "78.159.240.192",
+              "port": 443,
               "users": [
                 {
-                  "id": "01859903-3904-4787-8390-31b47dc2d7b9",
+                  "id": "4054fdc2-ee80-4419-8a8e-d937df4719e2",
                   "encryption": "none",
                   "flow": "xtls-rprx-vision"
                 }
@@ -102,10 +102,10 @@
           "network": "tcp",
           "security": "reality",
           "realitySettings": {
-            "serverName": "yandex.ru",
-            "fingerprint": "chrome",
-            "publicKey": "i3F_hP7yc9VpcUC2Vn1oAqLyW3hZayGdTybl-VnWdz0",
-            "shortId": "02827ef87f4a23c0"
+            "serverName": "free.nalumi.site",
+            "fingerprint": "firefox",
+            "publicKey": "drY21DHNOr6ezJLA2B10mzTExeJ9-gVBfTBNLwVBtWI",
+            "shortId": ""
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -119,11 +119,11 @@
         "settings": {
           "vnext": [
             {
-              "address": "213.178.155.240",
-              "port": 9443,
+              "address": "95.85.226.142",
+              "port": 443,
               "users": [
                 {
-                  "id": "aaf6ddc3-7113-42fa-8b77-73708caf827e",
+                  "id": "01717139-0d84-43c7-943e-11e57c477eb0",
                   "encryption": "none",
                   "flow": "xtls-rprx-vision"
                 }
@@ -135,10 +135,10 @@
           "network": "tcp",
           "security": "reality",
           "realitySettings": {
-            "serverName": "cabinet.stroy-comp.site",
-            "fingerprint": "firefox",
-            "publicKey": "fW6jpmYct5MY0dAcSj0tG6jEvMR3wCK8VnzXEhXgqU0",
-            "shortId": "619052814cfbe046"
+            "serverName": "welcome.klikvps.ru",
+            "fingerprint": "qq",
+            "publicKey": "m6X2_QbKUWAY1tIMWDJoqauPMTFG7FudYL4hG2sp7XU",
+            "shortId": "b878ae6472188818"
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -181,30 +181,19 @@
       },
       {
         "tag": "proxy-4",
-        "protocol": "vless",
+        "protocol": "shadowsocks",
         "settings": {
-          "vnext": [
+          "servers": [
             {
-              "address": "177.202.94.4",
-              "port": 443,
-              "users": [
-                {
-                  "id": "f1dbff03-6b63-47aa-b7e9-9722beb5d9c6",
-                  "encryption": "none"
-                }
-              ]
+              "address": "172.252.128.36",
+              "port": 19999,
+              "method": "aes-256-gcm",
+              "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
             }
           ]
         },
         "streamSettings": {
           "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "1.1.1.1",
-            "fingerprint": "chrome",
-            "publicKey": "fNfokzklCF4l_c8k8PciOCjm5ecNoF_sNLjEtaO-xzI",
-            "shortId": "db04ce8bdb8900f1"
-          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -213,30 +202,23 @@
       },
       {
         "tag": "proxy-5",
-        "protocol": "vless",
+        "protocol": "trojan",
         "settings": {
-          "vnext": [
+          "servers": [
             {
-              "address": "35.229.169.241",
+              "address": "43.200.1.210",
               "port": 443,
-              "users": [
-                {
-                  "id": "027a77be-3507-48c5-bf61-ff4c38cdb5e0",
-                  "encryption": "none",
-                  "flow": "xtls-rprx-vision"
-                }
-              ]
+              "password": "31591f6d-a620-4d78-80c1-a2c1625f8192"
             }
           ]
         },
         "streamSettings": {
           "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "www.intel.com",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "43.200.1.210",
             "fingerprint": "chrome",
-            "publicKey": "x0wk_mbiSjWea0E9WVxjIsr7N6EJeC08GQx7mL29JEE",
-            "shortId": "4f7bc5f8990f34c1"
+            "allowInsecure": false
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -300,7 +282,7 @@
     }
   },
   {
-    "remarks": "🇩🇪 Germany",
+    "remarks": "🇳🇱 Netherlands | XTLS",
     "log": {
       "loglevel": "warning"
     },
@@ -386,11 +368,11 @@
         "settings": {
           "vnext": [
             {
-              "address": "185.86.147.66",
-              "port": 4443,
+              "address": "95.85.226.142",
+              "port": 443,
               "users": [
                 {
-                  "id": "01859903-3904-4787-8390-31b47dc2d7b9",
+                  "id": "01717139-0d84-43c7-943e-11e57c477eb0",
                   "encryption": "none",
                   "flow": "xtls-rprx-vision"
                 }
@@ -402,10 +384,10 @@
           "network": "tcp",
           "security": "reality",
           "realitySettings": {
-            "serverName": "yandex.ru",
-            "fingerprint": "chrome",
-            "publicKey": "i3F_hP7yc9VpcUC2Vn1oAqLyW3hZayGdTybl-VnWdz0",
-            "shortId": "02827ef87f4a23c0"
+            "serverName": "welcome.klikvps.ru",
+            "fingerprint": "qq",
+            "publicKey": "m6X2_QbKUWAY1tIMWDJoqauPMTFG7FudYL4hG2sp7XU",
+            "shortId": "b878ae6472188818"
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -445,7 +427,7 @@
     }
   },
   {
-    "remarks": "🇳🇱 Netherlands",
+    "remarks": "🇩🇪 Germany | XTLS",
     "log": {
       "loglevel": "warning"
     },
@@ -531,11 +513,11 @@
         "settings": {
           "vnext": [
             {
-              "address": "213.178.155.240",
-              "port": 9443,
+              "address": "78.159.240.192",
+              "port": 443,
               "users": [
                 {
-                  "id": "aaf6ddc3-7113-42fa-8b77-73708caf827e",
+                  "id": "4054fdc2-ee80-4419-8a8e-d937df4719e2",
                   "encryption": "none",
                   "flow": "xtls-rprx-vision"
                 }
@@ -547,10 +529,10 @@
           "network": "tcp",
           "security": "reality",
           "realitySettings": {
-            "serverName": "cabinet.stroy-comp.site",
+            "serverName": "free.nalumi.site",
             "fingerprint": "firefox",
-            "publicKey": "fW6jpmYct5MY0dAcSj0tG6jEvMR3wCK8VnzXEhXgqU0",
-            "shortId": "619052814cfbe046"
+            "publicKey": "drY21DHNOr6ezJLA2B10mzTExeJ9-gVBfTBNLwVBtWI",
+            "shortId": ""
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -590,7 +572,7 @@
     }
   },
   {
-    "remarks": "🇵🇱 Poland",
+    "remarks": "🇵🇱 Poland | XTLS",
     "log": {
       "loglevel": "warning"
     },
@@ -735,7 +717,7 @@
     }
   },
   {
-    "remarks": "🇬🇧 United Kingdom",
+    "remarks": "🇺🇸 USA | Shadowsocks",
     "log": {
       "loglevel": "warning"
     },
@@ -817,30 +799,19 @@
     "outbounds": [
       {
         "tag": "proxy",
-        "protocol": "vless",
+        "protocol": "shadowsocks",
         "settings": {
-          "vnext": [
+          "servers": [
             {
-              "address": "177.202.94.4",
-              "port": 443,
-              "users": [
-                {
-                  "id": "f1dbff03-6b63-47aa-b7e9-9722beb5d9c6",
-                  "encryption": "none"
-                }
-              ]
+              "address": "172.252.128.36",
+              "port": 19999,
+              "method": "aes-256-gcm",
+              "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
             }
           ]
         },
         "streamSettings": {
           "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "1.1.1.1",
-            "fingerprint": "chrome",
-            "publicKey": "fNfokzklCF4l_c8k8PciOCjm5ecNoF_sNLjEtaO-xzI",
-            "shortId": "db04ce8bdb8900f1"
-          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -879,7 +850,7 @@
     }
   },
   {
-    "remarks": "🇹🇼 TW",
+    "remarks": "🇰🇷 South Korea | Trojan",
     "log": {
       "loglevel": "warning"
     },
@@ -961,30 +932,23 @@
     "outbounds": [
       {
         "tag": "proxy",
-        "protocol": "vless",
+        "protocol": "trojan",
         "settings": {
-          "vnext": [
+          "servers": [
             {
-              "address": "35.229.169.241",
+              "address": "43.200.1.210",
               "port": 443,
-              "users": [
-                {
-                  "id": "027a77be-3507-48c5-bf61-ff4c38cdb5e0",
-                  "encryption": "none",
-                  "flow": "xtls-rprx-vision"
-                }
-              ]
+              "password": "31591f6d-a620-4d78-80c1-a2c1625f8192"
             }
           ]
         },
         "streamSettings": {
           "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "www.intel.com",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "43.200.1.210",
             "fingerprint": "chrome",
-            "publicKey": "x0wk_mbiSjWea0E9WVxjIsr7N6EJeC08GQx7mL29JEE",
-            "shortId": "4f7bc5f8990f34c1"
+            "allowInsecure": false
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
