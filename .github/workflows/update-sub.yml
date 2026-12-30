@@ -1,78 +1,116 @@
-name: Update Fast Happ Whitelist Subscription
+name: Verified VLESS subscriptions
 
 on:
-  schedule:
-    # Автообновление каждые 2 часа
-    - cron: "0 */2 * * *"
+  pull_request:
+    paths: ["scripts/**", "tests/**", "quality.toml", "sources.txt", ".github/workflows/update-sub.yml"]
   push:
-    branches:
-      - main
-    paths:
-      - "scripts/build_sub.py"
-      - "sources.txt"
-      - ".github/workflows/update-sub.yml"
+    branches: [main]
+    paths: ["scripts/**", "tests/**", "quality.toml", "sources.txt", ".github/workflows/update-sub.yml"]
+  schedule:
+    - cron: "17 0,6,12,18 * * *"
+    - cron: "17 2,4,8,10,14,16,20,22 * * *"
   workflow_dispatch:
     inputs:
-      max_ms:
-        description: "Максимальная задержка HTTPS HEAD (мс)"
-        required: false
-        default: "400"
-      limit:
-        description: "Количество уникальных стран в подписке"
-        required: false
-        default: "8"
+      mode:
+        description: "Local lab, health only, or full release"
+        type: choice
+        options: [lab, quick, full]
+        default: lab
+        required: true
 
 permissions:
-  contents: write
-
-concurrency:
-  group: update-happ-sub
-  cancel-in-progress: true
+  contents: read
 
 jobs:
-  update:
+  lab:
+    if: github.event_name == 'pull_request' || github.event_name == 'push' || inputs.mode == 'lab'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-
-      - name: Cache pinned Xray-core binary
-        uses: actions/cache@v4
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: xray_bin
-          key: xray-linux-64-v26.12.22
-
-      - name: Build verified fast subscription (Xray HTTPS HEAD + Auto leastPing)
+          path: xray_bin/*.zip
+          key: xray-linux-x64-26.11.9-26.12.22
+      - name: Test release, local VLESS and HTTPS
         env:
-          MAX_MS: ${{ inputs.max_ms || '400' }}
-          LIMIT: ${{ inputs.limit || '8' }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 scripts/build_sub.py \
-            --sources sources.txt \
-            --output sub.txt \
-            --output-b64 sub_base64.txt \
-            --output-json sub_auto.json \
-            --output-json-x26 sub_auto_x26.json \
-            --status status.json \
-            --max-ms "$MAX_MS" \
-            --limit "$LIMIT"
+          RUN_XRAY_TESTS: "1"
+        run: python -m unittest discover -s tests -v
 
-      - name: Commit and push updated subscription
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.ENABLE_PUBLIC_SUBSCRIPTIONS == 'true' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'lab'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-verified-subscriptions
+      cancel-in-progress: false
+    env:
+      MODE: ${{ inputs.mode || (github.event.schedule == '17 0,6,12,18 * * *' && 'full' || 'quick') }}
+      PROBE_SITE: github-hosted-linux
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: xray_bin/*.zip
+          key: xray-linux-x64-26.11.9-26.12.22-${{ env.MODE }}
+          restore-keys: xray-linux-x64-26.11.9-26.12.22
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .state/history.json
+          key: health-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: health-v2-
+      - name: Verify release logic before measurement
+        run: python -m unittest tests.test_quality tests.test_cli tests.test_publish
+      - name: Measure approved profiles
+        id: build
+        timeout-minutes: 21
+        env:
+          PROBE_ORIGIN: ${{ vars.PROBE_ORIGIN }}
+          PUBLIC_VLESS: ${{ secrets.PUBLIC_VLESS }}
+        shell: bash
         run: |
+          set -euo pipefail
+          test -n "$PROBE_ORIGIN" && test -n "$PUBLIC_VLESS" || { echo "::error::Missing inventory or HTTPS probe"; exit 1; }
+          code=0
+          python -u scripts/build_sub.py --mode "$MODE" || code=$?
+          if [[ "$code" != 0 && "$code" != 2 ]]; then exit "$code"; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          python scripts/build_sub.py --mode status >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .state/history.json
+          key: health-v2-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish one consistent revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json; do
+            if [[ -f "$file" ]]; then git add -- "$file"; fi
+          done
+          if git diff --cached --quiet; then echo "No public changes"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git commit -m "chore: update fast whitelist sub ($(date -u '+%Y-%m-%d %H:%M UTC'))"
-            git pull --rebase origin main || true
-            git push origin main
-          fi
+          git commit -m "chore: update verified subscription ($MODE)"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+      - name: Signal unsuccessful checks after saving telemetry
+        if: steps.build.outputs.code == '2'
+        run: |
+          echo "::error::No successful candidates. Subscription retained."
+          exit 1

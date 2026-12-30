@@ -1,4 +1,7 @@
 {
+  "verification_state": "legacy_unverified",
+  "last_success_utc": null,
+  "stale": true,
   "updated_at_utc": "2026-12-30T06:28:55Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
