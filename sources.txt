@@ -2,8 +2,12 @@
 # Недоступные или временно пустые URL пропускаются автоматически
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt
 https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
+https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt
 https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
-https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/ru-whitelist.txt
+https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/source/config/storage.json
+https://etoneya.su/whitelist
+https://raw.githubusercontent.com/hussaroff/lte-universal-checked/main/whitelist.txt
+https://raw.githubusercontent.com/flaafix/AetrisVPN-white-list-lite/main/AetrisVPN.txt

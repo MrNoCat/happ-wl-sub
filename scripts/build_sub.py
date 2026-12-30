@@ -49,9 +49,9 @@ REQUIRED_COUNTRIES: list[str] = ["US"]
 EXCLUDED_COUNTRIES = {"RU"}
 USA_FALLBACK_SOURCE = "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt"
 TIER2_REALITY_SOURCES = [
+    ("flaafix/AetrisVPN-black-list", "https://raw.githubusercontent.com/flaafix/AetrisVPN-black-list/main/configs.txt", 260),
     ("igareck/BLACK_VLESS_RUS.txt", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt", 200),
-    ("rjsxrd/bypass-1.txt", "https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-1.txt", 180),
-    ("happ-tmn/reality.txt", "https://raw.githubusercontent.com/happ-tmn/happ-tmn-subscriptions/main/sub/reality.txt", 180),
+    ("igareck/BLACK_VLESS_RUS_mobile.txt", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt", 150),
 ]
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 GSTATIC_HOST = "www.gstatic.com"
@@ -155,22 +155,33 @@ COUNTRY_NAME_KEYWORDS: list[tuple[str, str]] = [
 ]
 
 
-def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
+def resolve_country(raw_name: str, host: str, entry_cc: str = "", exit_cc: str = "") -> tuple[str, str]:
     """Return (iso_code, '<flag_emoji> <CountryName>') so Happ renders the circular flag icon cleanly."""
-    flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_name or "")
     chosen_iso: str | None = None
-    if flags:
-        isos = [flag_to_iso(fl) for fl in flags]
-        # On relay/Anycast nodes listing e.g. '🇱🇻 🇷🇺', prefer the non-RU exit country flag
-        non_ru = [c for c in isos if c != "RU"]
-        chosen_iso = non_ru[0] if non_ru else isos[0]
+    # 1. Real verified tunnel exit country (most accurate, especially for RU relays and generic EU labels)
+    if exit_cc and len(exit_cc) == 2 and exit_cc.isalpha() and exit_cc.upper() != "EU":
+        chosen_iso = exit_cc.upper()
 
+    # 2. Specific country flag in remark (ignoring RU and generic EU so GeoIP can identify real country)
+    if not chosen_iso:
+        flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_name or "")
+        if flags:
+            isos = [flag_to_iso(fl) for fl in flags]
+            specific = [c for c in isos if c not in ("RU", "EU")]
+            if specific:
+                chosen_iso = specific[0]
+
+    # 3. Country name keyword in remark (ignoring Russia)
     if not chosen_iso and raw_name:
         low = raw_name.lower()
         for kw, iso in COUNTRY_NAME_KEYWORDS:
-            if kw in low:
+            if iso != "RU" and kw in low:
                 chosen_iso = iso
                 break
+
+    # 4. Non-RU entry IP GeoIP country (accurate for direct Reality/XHTTP servers labeled '🇪🇺 AetrisVPN')
+    if not chosen_iso and entry_cc and len(entry_cc) == 2 and entry_cc.isalpha() and entry_cc.upper() not in ("RU", "EU"):
+        chosen_iso = entry_cc.upper()
 
     geo_country_name: str | None = None
     if not chosen_iso:
@@ -180,10 +191,11 @@ def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
                 f"http://ip-api.com/json/{ip_str}?fields=countryCode,country",
                 headers={"User-Agent": "happ-wl-sub/2.0"},
             )
-            with urllib.request.urlopen(req, timeout=4) as resp:
+            with _urlopen(req, timeout=4) as resp:
                 data = json.loads(resp.read(8192).decode("utf-8", errors="ignore"))
-                if data.get("countryCode"):
-                    chosen_iso = str(data["countryCode"]).upper()
+                cc = str(data.get("countryCode") or "").upper()
+                if cc and cc != "RU":
+                    chosen_iso = cc
                     geo_country_name = data.get("country")
         except Exception:
             pass
@@ -302,7 +314,7 @@ def ensure_xray(explicit_path: str | None = None) -> str:
     for attempt in range(1, 4):
         try:
             req_dl = urllib.request.Request(download_url, headers=headers)
-            with urllib.request.urlopen(req_dl, timeout=60) as r, open(zip_path, "wb") as out:
+            with _urlopen(req_dl, timeout=60) as r, open(zip_path, "wb") as out:
                 shutil.copyfileobj(r, out)
             last_err = None
             break
@@ -338,13 +350,30 @@ def detect_xray_flat_vless(xray_exe: str) -> bool:
     return True
 
 
+_HTTP_OPENER: urllib.request.OpenerDirector | None = None
+
+
+def set_http_proxy(proxy_url: str | None):
+    global _HTTP_OPENER
+    if proxy_url:
+        _HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+    else:
+        _HTTP_OPENER = None
+
+
+def _urlopen(req, timeout: int = 15):
+    if _HTTP_OPENER is not None:
+        return _HTTP_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def fetch_text(url: str, timeout: int = 15) -> str:
     last_err = None
     raw = ""
     for attempt in range(1, 3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.0"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with _urlopen(req, timeout=timeout) as r:
                 raw = r.read(MAX_SOURCE_BYTES).decode("utf-8", errors="ignore").strip()
             last_err = None
             break
@@ -354,6 +383,14 @@ def fetch_text(url: str, timeout: int = 15) -> str:
                 time.sleep(1.5)
     if last_err is not None:
         raise last_err
+    # Handle JSON list feeds such as PulseProxy storage.json
+    if raw.startswith("["):
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list):
+                return "\n".join(x for x in arr if isinstance(x, str))
+        except Exception:
+            pass
     if "://" not in raw:
         try:
             padded = raw + "=" * (-len(raw) % 4)
@@ -443,6 +480,71 @@ def resolve_ipv4(host: str) -> str | None:
     return None
 
 
+def build_clean_vless_uri(parts: dict, ipv4: str) -> str:
+    """
+    Build a strictly canonical, clean VLESS URI from validated `parts` + pre-resolved IPv4:
+    - Always includes encryption=none and a valid non-empty fingerprint (never empty or 'random')
+    - Normalizes network 'raw' -> 'tcp' for 100% compatibility across all Happ iOS/Android/Desktop versions
+    - Never carries dirty upstream query params (garbage host=/%3FTELEGRAM..., fragment=, noises=, headerType=none)
+    """
+    stream = parts["stream"]
+    sec = stream.get("security", "reality")
+    net = stream.get("network", "tcp")
+    uri_net = "tcp" if net == "raw" else net
+
+    params: list[tuple[str, str]] = [
+        ("encryption", "none"),
+        ("security", sec),
+        ("type", uri_net),
+    ]
+    if parts.get("valid_flow") and uri_net == "tcp":
+        params.append(("flow", parts["valid_flow"]))
+
+    if sec == "reality":
+        rs = stream.get("realitySettings", {})
+        if rs.get("serverName"):
+            params.append(("sni", rs["serverName"]))
+        fp = rs.get("fingerprint") or "chrome"
+        if fp == "random":
+            fp = "chrome"
+        params.append(("fp", fp))
+        if rs.get("publicKey"):
+            params.append(("pbk", rs["publicKey"]))
+        if rs.get("shortId"):
+            params.append(("sid", rs["shortId"]))
+        if rs.get("spiderX"):
+            params.append(("spx", rs["spiderX"]))
+    elif sec == "tls":
+        ts = stream.get("tlsSettings", {})
+        if ts.get("serverName"):
+            params.append(("sni", ts["serverName"]))
+        fp = ts.get("fingerprint") or "chrome"
+        if fp == "random":
+            fp = "chrome"
+        params.append(("fp", fp))
+        alpn_list = ts.get("alpn") or []
+        if alpn_list:
+            params.append(("alpn", ",".join(alpn_list)))
+
+    if uri_net == "grpc":
+        gs = stream.get("grpcSettings", {})
+        if gs.get("serviceName"):
+            params.append(("serviceName", gs["serviceName"]))
+        if gs.get("multiMode"):
+            params.append(("mode", "multi"))
+    elif uri_net == "xhttp":
+        xs = stream.get("xhttpSettings", {})
+        if xs.get("path"):
+            params.append(("path", xs["path"]))
+        if xs.get("host"):
+            params.append(("host", xs["host"]))
+        if xs.get("mode"):
+            params.append(("mode", xs["mode"]))
+
+    query = urllib.parse.urlencode(params, safe="/,")
+    return f"vless://{parts['uuid']}@{ipv4}:{int(parts['port'])}?{query}"
+
+
 def rewrite_vless_host_clean(base_uri: str, ipv4: str) -> str:
     """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and strip broken fragment/noises params."""
     u = urllib.parse.urlsplit(base_uri)
@@ -474,7 +576,7 @@ def batch_lookup_entry_ip_info(ips: list[str]) -> dict[str, tuple[str, str]]:
                 data=json.dumps(chunk).encode("utf-8"),
                 headers={"Content-Type": "application/json", "User-Agent": "happ-wl-sub/2.0"},
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with _urlopen(req, timeout=8) as resp:
                 rows = json.loads(resp.read(131072).decode("utf-8", errors="ignore"))
                 for row in rows:
                     q = row.get("query")
@@ -588,7 +690,11 @@ def parse_vless(line: str, flat_vless: bool = True, require_wl_tag: bool = False
         sni = getq("sni", "") or getq("host", "") or host
         if is_blocked_sni(sni) or is_blocked_sni(getq("host", "")):
             return None
-        fp = getq("fp", "chrome") or "chrome"
+        fp = (getq("fp", "chrome") or "chrome").strip().lower()
+        if fp not in ("chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "randomized"):
+            fp = "chrome"
+        if net == "raw":
+            net = "tcp"
         pbk = getq("pbk", "")
         sid = getq("sid", "")
         spx = getq("spx", "")
@@ -778,24 +884,26 @@ def proxy_head_http(proxy_port: int, target_host: str = CF_HOST, target_path: st
                 pass
 
 
-def build_xray_bench_config(nodes: list[dict], base_port: int) -> dict:
+def build_xray_bench_config(nodes: list[dict], base_port: int, bind_interface: str | None = None) -> dict:
     inbounds, outbounds, rules = [], [], []
     for idx, node in enumerate(nodes):
         in_tag = f"in_{idx}"
         out_tag = f"out_{idx}"
         out = json.loads(json.dumps(node["outbound"]))
         out["tag"] = out_tag
+        if bind_interface:
+            out.setdefault("streamSettings", {}).setdefault("sockopt", {})["interface"] = bind_interface
         inbounds.append({"tag": in_tag, "listen": "127.0.0.1", "port": base_port + idx, "protocol": "http"})
         outbounds.append(out)
         rules.append({"type": "field", "inboundTag": [in_tag], "outboundTag": out_tag})
     return {"log": {"loglevel": "none"}, "inbounds": inbounds, "outbounds": outbounds, "routing": {"rules": rules}}
 
 
-def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 24000, timeout: float = 3.0, depth: int = 0) -> list[dict]:
+def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 24000, timeout: float = 3.0, depth: int = 0, bind_interface: str | None = None) -> list[dict]:
     if not nodes:
         return []
 
-    cfg = build_xray_bench_config(nodes, base_port)
+    cfg = build_xray_bench_config(nodes, base_port, bind_interface=bind_interface)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
         cfg_path = tf.name
@@ -821,12 +929,12 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
                 if m and depth < 20:
                     bad_idx = int(m.group(1))
                     cleaned = [n for i, n in enumerate(nodes) if i != bad_idx]
-                    return run_xray_screen_batch(xray_exe, cleaned, base_port=base_port, timeout=timeout, depth=depth + 1)
+                    return run_xray_screen_batch(xray_exe, cleaned, base_port=base_port, timeout=timeout, depth=depth + 1, bind_interface=bind_interface)
                 if len(nodes) > 1:
                     mid = len(nodes) // 2
                     return (
-                        run_xray_screen_batch(xray_exe, nodes[:mid], base_port=base_port, timeout=timeout, depth=depth + 1)
-                        + run_xray_screen_batch(xray_exe, nodes[mid:], base_port=base_port, timeout=timeout, depth=depth + 1)
+                        run_xray_screen_batch(xray_exe, nodes[:mid], base_port=base_port, timeout=timeout, depth=depth + 1, bind_interface=bind_interface)
+                        + run_xray_screen_batch(xray_exe, nodes[mid:], base_port=base_port, timeout=timeout, depth=depth + 1, bind_interface=bind_interface)
                     )
                 return []
             try:
@@ -873,10 +981,25 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
                 pass
 
 
-def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 25000, max_probe_ms: float = 1200.0) -> list[dict]:
+def detect_exit_country_via_proxy(proxy_port: int, timeout: float = 2.8) -> str:
+    """Detect real exit country ISO code through an active local Xray HTTP proxy."""
+    try:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy_port}"}))
+        req = urllib.request.Request("https://api.country.is/", headers={"User-Agent": "Happ/2.0"})
+        with op.open(req, timeout=timeout) as r:
+            data = json.loads(r.read(1024).decode("utf-8", errors="ignore"))
+            cc = str(data.get("country") or "").upper()
+            if len(cc) == 2 and cc.isalpha():
+                return cc
+    except Exception:
+        pass
+    return ""
+
+
+def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 25000, max_probe_ms: float = 1200.0, bind_interface: str | None = None, detect_exit: bool = True) -> list[dict]:
     if not nodes:
         return []
-    cfg = build_xray_bench_config(nodes, base_port)
+    cfg = build_xray_bench_config(nodes, base_port, bind_interface=bind_interface)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
         cfg_path = tf.name
@@ -899,39 +1022,19 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
         if not started:
             return []
 
-        probe_timeout = max(max_probe_ms / 1000.0, 2.5)
-        use_keepalive = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+        probe_timeout = max(max_probe_ms / 1000.0, 2.8)
         verified = []
         for idx, node in enumerate(nodes):
             p = base_port + idx
-            if use_keepalive:
-                # On US/EU GitHub Actions runners, measure 1-RTT keep-alive HTTPS HEAD after cold warmup
-                # so Russian whitelist relays aren't penalized by 3x transatlantic handshake overhead.
-                cold_ms, ka_times = proxy_head_https_keepalive(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout, samples=3)
-                if cold_ms is None or len(ka_times) < 2:
-                    continue
-                ka_times.sort()
-                med = ka_times[1] if len(ka_times) == 3 else round((ka_times[0] + ka_times[1]) / 2.0, 1)
-                min_ms = ka_times[0]
-                ok_str = f"{len(ka_times)}/3 (ka, cold={cold_ms}ms)"
-            else:
-                # Local run (e.g. from Russia): measure full cold HTTPS HEAD directly
-                https_times = []
-                dt1, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
-                if dt1 is None:
-                    continue
-                https_times.append(dt1)
-                for _ in range(2):
-                    dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
-                    if dt is not None:
-                        https_times.append(dt)
-                if len(https_times) < 2:
-                    continue
-                https_times.sort()
-                med = https_times[1] if len(https_times) == 3 else round((https_times[0] + https_times[1]) / 2.0, 1)
-                min_ms = https_times[0]
-                cold_ms = med
-                ok_str = f"{len(https_times)}/3"
+            # Match Happ `#proxy-ping-mode: keepalive` everywhere (both CI and local):
+            # verify full cold HTTPS HEAD 204 warmup, then measure 3 keep-alive 1-RTT HTTPS HEAD requests.
+            cold_ms, ka_times = proxy_head_https_keepalive(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout, samples=3)
+            if cold_ms is None or len(ka_times) < 2 or cold_ms > 3200.0:
+                continue
+            ka_times.sort()
+            med = ka_times[1] if len(ka_times) == 3 else round((ka_times[0] + ka_times[1]) / 2.0, 1)
+            min_ms = ka_times[0]
+            ok_str = f"{len(ka_times)}/3 (ka, cold={cold_ms}ms)"
 
             item = {k: v for k, v in node.items() if k != "outbound"}
             item["https_head_med"] = med
@@ -939,6 +1042,15 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
             item["https_cold_ms"] = cold_ms
             item["http_head_min"] = None
             item["https_ok"] = ok_str
+            if detect_exit:
+                # Detect true exit country for RU-entry relays or generic/unknown labels
+                flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", item.get("name") or "")
+                isos = [flag_to_iso(fl) for fl in flags]
+                has_specific_flag = any(c not in ("RU", "EU") for c in isos)
+                if not has_specific_flag or item.get("is_wl_candidate"):
+                    ex_cc = detect_exit_country_via_proxy(p, timeout=2.5)
+                    if ex_cc:
+                        item["exit_cc"] = ex_cc
             verified.append(item)
 
         verified.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
@@ -1151,11 +1263,13 @@ def fill_from_ru_checked_reality(
     limit: int,
     required_countries: list[str],
     excluded_countries: set[str],
+    bind_interface: str | None = None,
 ) -> list[dict]:
     """
-    Supplement pure WL relays using igareck's Russia-checked BLACK_VLESS_RUS.txt (strictly VLESS Reality,
-    <= max_ms, unique countries, pre-resolved IPv4) to guarantee:
-      1) every country in `required_countries` (e.g. USA) is present, and
+    Supplement pure RU WL relays using Russia-proven anti-TSPU sources (AetrisVPN-black-list +
+    igareck BLACK_VLESS_RUS / mobile — Reality & TLS/XHTTP, <= max_ms, unique countries, pre-resolved IPv4)
+    to guarantee:
+      1) every country in `required_countries` (e.g. USA) is present when available, and
       2) up to `limit` (8) fast unique-country servers <= max_ms are always available.
     """
     used_countries = {n.get("country_iso") for n in existing_selected}
@@ -1164,7 +1278,7 @@ def fill_from_ru_checked_reality(
         return existing_selected
 
     print(
-        f"Filling up to {limit} unique countries (need_required={need_required}) from Tier-2 Reality sources...",
+        f"Filling up to {limit} unique countries (need_required={need_required}) from Russia-proven Tier-2 sources...",
         flush=True,
     )
     nodes: list[dict] = []
@@ -1177,13 +1291,15 @@ def fill_from_ru_checked_reality(
                 if added_src >= cap:
                     break
                 parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=False)
-                if not parsed or parsed["security"] != "reality" or parsed["base_uri"] in seen_u:
+                if not parsed or parsed["base_uri"] in seen_u:
+                    continue
+                if not (parsed["security"] == "reality" or (parsed["security"] == "tls" and parsed["type"] == "xhttp")):
                     continue
                 seen_u.add(parsed["base_uri"])
                 parsed["source"] = src_label
                 nodes.append(parsed)
                 added_src += 1
-            print(f"  [TIER2] {src_label}: +{added_src} Reality", flush=True)
+            print(f"  [TIER2] {src_label}: +{added_src} Reality/XHTTP", flush=True)
         except Exception as e:
             print(f"  [TIER2] {src_label}: ERROR ({e})", flush=True)
 
@@ -1192,7 +1308,15 @@ def fill_from_ru_checked_reality(
 
     working: list[dict] = []
     for bi, i in enumerate(range(0, len(nodes), 60)):
-        working.extend(run_xray_screen_batch(xray_exe, nodes[i : i + 60], base_port=24500 + (bi % 5) * 100, timeout=3.2))
+        working.extend(
+            run_xray_screen_batch(
+                xray_exe,
+                nodes[i : i + 60],
+                base_port=24500 + (bi % 5) * 100,
+                timeout=3.2,
+                bind_interface=bind_interface,
+            )
+        )
     working.sort(key=lambda x: x["screen_https_ms"])
 
     # Pre-resolve IPv4 + batch GeoIP for Stage-1 Tier-2 winners (dedupe by resolved IPv4:port!)
@@ -1213,53 +1337,53 @@ def fill_from_ru_checked_reality(
 
     geo_map = batch_lookup_entry_ip_info(w_ips)
 
-    # Pick up to 2 fastest candidates per non-RU country (required countries first), cap 36
+    # Tag preliminary country from specific flags / keywords / entry GeoIP (ignoring generic EU/RU)
+    for w in w_resolved:
+        geo_cc, geo_asn = geo_map.get(w["resolved_ipv4"], ("", ""))
+        w["entry_cc"] = geo_cc
+        w["entry_asn"] = geo_asn
+        iso, label = resolve_country(w["name"], w["host"], entry_cc=geo_cc)
+        w["country_iso"] = iso
+        w["display_label"] = label
+
+    # Pick up to 3 fastest candidates per non-RU country (required countries first), cap 40
     cands: list[dict] = []
     cc_counts: dict[str, int] = {}
     req_set = set(need_required)
-    for w in w_resolved:
-        # Prefer flag/keyword in name first; fall back to batch GeoIP country code
-        flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", w["name"] or "")
-        iso = ""
-        if flags:
-            isos = [flag_to_iso(fl) for fl in flags]
-            non_ru = [c for c in isos if c != "RU"]
-            iso = non_ru[0] if non_ru else isos[0]
-        if not iso and w["name"]:
-            low = w["name"].lower()
-            for kw, code in COUNTRY_NAME_KEYWORDS:
-                if kw in low:
-                    iso = code
-                    break
-        if not iso:
-            geo_cc, _ = geo_map.get(w["resolved_ipv4"], ("", ""))
-            iso = geo_cc
-        if iso and iso in COUNTRY_NAMES:
-            w["country_iso"] = iso
-            w["display_label"] = f"{iso_to_flag(iso)} {COUNTRY_NAMES[iso]}"
-        elif iso and len(iso) == 2:
-            w["country_iso"] = iso
-            w["display_label"] = f"{iso_to_flag(iso)} {iso}"
-        else:
-            w["country_iso"] = "EU"
-            w["display_label"] = "🇪🇺 Europe"
-
     for req_only in (True, False):
         for w in w_resolved:
-            if len(cands) >= 36:
+            if len(cands) >= 40:
                 break
             iso = w.get("country_iso", "")
-            if iso in excluded_countries or iso in used_countries:
+            if iso in excluded_countries:
+                continue
+            if not req_only and iso in used_countries and iso != "EU":
                 continue
             if req_only and iso not in req_set:
                 continue
-            if cc_counts.get(iso, 0) >= 2:
+            if cc_counts.get(iso, 0) >= 3:
                 continue
             cc_counts[iso] = cc_counts.get(iso, 0) + 1
             cands.append(w)
 
-    verified = benchmark_sequential(xray_exe, cands, base_port=25200, max_probe_ms=max(max_ms * 2.5, 1200.0))
-    fast_pool = [n for n in verified if n["https_head_med"] <= max_ms]
+    verified = benchmark_sequential(
+        xray_exe,
+        cands,
+        base_port=25200,
+        max_probe_ms=max(max_ms * 2.5, 1500.0),
+        bind_interface=bind_interface,
+        detect_exit=True,
+    )
+    # Re-resolve final country using detected exit_cc + entry_cc
+    for n in verified:
+        iso, label = resolve_country(n["name"], n["host"], entry_cc=n.get("entry_cc", ""), exit_cc=n.get("exit_cc", ""))
+        n["country_iso"] = iso
+        n["display_label"] = label
+
+    fast_pool = [
+        n for n in verified
+        if n["https_head_med"] <= max_ms and n.get("country_iso") not in excluded_countries
+    ]
     fast_pool.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
 
     added: list[dict] = []
@@ -1268,7 +1392,7 @@ def fill_from_ru_checked_reality(
     for req_iso in need_required:
         for n in fast_pool:
             if n.get("country_iso") == req_iso and req_iso not in added_cc:
-                n["is_wl"] = False
+                n["is_wl"] = n.get("entry_cc") == "RU"
                 added.append(n)
                 added_cc.add(req_iso)
                 break
@@ -1288,13 +1412,13 @@ def fill_from_ru_checked_reality(
         iso = n.get("country_iso", "")
         if iso in used_countries or iso in excluded_countries:
             continue
-        n["is_wl"] = False
+        n["is_wl"] = n.get("entry_cc") == "RU"
         result.append(n)
         used_countries.add(iso)
 
     # Keep true RU-whitelist relays first (so Auto / proxy-1 is always a true WL relay working in RU),
     # then sort each tier purely by fastest HTTPS HEAD <= 400ms
-    result.sort(key=lambda x: (0 if x.get("is_wl", True) else 1, x["https_head_med"], x["https_head_min"]))
+    result.sort(key=lambda x: (0 if x.get("is_wl", False) else 1, x["https_head_med"], x["https_head_min"]))
     return result
 
 
@@ -1311,6 +1435,7 @@ def main():
     parser.add_argument("--limit", type=int, default=8, help="Maximum number of distinct servers in subscription")
     parser.add_argument("--batch-size", type=int, default=60, help="Xray batch size for initial screening")
     parser.add_argument("--xray", default=None, help="Explicit path to xray binary")
+    parser.add_argument("--interface", default=None, help="Optional OS network interface (e.g. Ethernet) to bypass active local VPN TUN")
     parser.add_argument("--allow-duplicate-countries", action="store_true", default=False, help="Allow multiple servers from the same country")
     parser.add_argument("--preserve-on-empty", action="store_true", default=True, help="Keep existing files if 0 nodes qualify")
     args = parser.parse_args()
@@ -1318,8 +1443,43 @@ def main():
     socket.setdefaulttimeout(6.0)
     xray_exe = ensure_xray(args.xray)
     flat_vless = detect_xray_flat_vless(xray_exe)
-    print(f"Using Xray: {xray_exe} (flat_vless={flat_vless})", flush=True)
+    print(f"Using Xray: {xray_exe} (flat_vless={flat_vless}, interface={args.interface or 'default'})", flush=True)
 
+    # If --interface is passed (e.g. local run while Happ TUN is active), route source downloads through a helper freedom proxy
+    dl_proc = None
+    dl_cfg_path = None
+    if args.interface:
+        dl_cfg = {
+            "log": {"loglevel": "none"},
+            "inbounds": [{"tag": "dl_in", "listen": "127.0.0.1", "port": 23999, "protocol": "http"}],
+            "outbounds": [{"tag": "dl_out", "protocol": "freedom", "streamSettings": {"sockopt": {"interface": args.interface}}}],
+            "routing": {"rules": [{"type": "field", "inboundTag": ["dl_in"], "outboundTag": "dl_out"}]},
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+            json.dump(dl_cfg, tf)
+            dl_cfg_path = tf.name
+        dl_proc = subprocess.Popen([xray_exe, "run", "-c", dl_cfg_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.4)
+        set_http_proxy("http://127.0.0.1:23999")
+
+    try:
+        _run_build(args, xray_exe, flat_vless)
+    finally:
+        set_http_proxy(None)
+        if dl_proc and dl_proc.poll() is None:
+            dl_proc.terminate()
+            try:
+                dl_proc.wait(timeout=2)
+            except Exception:
+                dl_proc.kill()
+        if dl_cfg_path:
+            try:
+                os.remove(dl_cfg_path)
+            except Exception:
+                pass
+
+
+def _run_build(args, xray_exe: str, flat_vless: bool):
     source_urls = load_sources(args.sources)
     all_nodes: list[dict] = []
     seen_uris: set[str] = set()
@@ -1327,16 +1487,17 @@ def main():
 
     for url in source_urls:
         short_name = "/".join(url.split("/")[-3:])
-        # Mixed mirrors (like PulseProxy) must have explicit [WL or [*CIDR] tags so non-WL nodes cannot leak in
-        require_wl_tag = "pulseproxy" in url.lower()
         try:
             text = fetch_text(url, timeout=15)
             added = 0
             for line in text.splitlines():
-                parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=require_wl_tag)
+                if added >= 450:
+                    break
+                parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=False)
                 if parsed and parsed["base_uri"] not in seen_uris:
                     seen_uris.add(parsed["base_uri"])
                     parsed["source"] = short_name
+                    parsed["is_wl_candidate"] = True
                     all_nodes.append(parsed)
                     added += 1
             source_stats[short_name] = added
@@ -1354,75 +1515,60 @@ def main():
         t0 = time.perf_counter()
         # Rotate port range per batch to avoid Linux TIME_WAIT bind collisions
         batch_base_port = 24000 + (batch_idx % 10) * 100
-        res = run_xray_screen_batch(xray_exe, batch, base_port=batch_base_port, timeout=3.2)
+        res = run_xray_screen_batch(xray_exe, batch, base_port=batch_base_port, timeout=3.2, bind_interface=args.interface)
         working.extend(res)
         print(f"Batch {batch_idx + 1}/{total_batches}: {len(res)}/{len(batch)} HTTPS HEAD 204 ({time.perf_counter() - t0:.1f}s)", flush=True)
 
     working.sort(key=lambda x: x["screen_https_ms"])
     print(f"Passed Stage 1 HTTPS HEAD: {len(working)}/{len(all_nodes)}", flush=True)
 
-    # Pre-tag country from flags/keywords (zero network) so Stage 2 prioritizes diverse non-RU countries
-    pref_set = set(PREFERRED_COUNTRIES)
-    stage2_candidates: list[dict] = []
-    seen_hp_stage2: set[tuple[str, int]] = set()
-    country_counts: dict[str, int] = {}
-    # Pass A: up to 3 fastest candidates per non-RU country (preferred countries first), cap 45
-    for pass_pref_only in (True, False):
-        for n in working:
-            if len(stage2_candidates) >= 45:
-                break
-            hp = (n["host"], n["port"])
-            if hp in seen_hp_stage2:
-                continue
-            flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", n["name"] or "")
-            isos = [flag_to_iso(fl) for fl in flags]
-            non_ru = [c for c in isos if c != "RU"]
-            quick_iso = non_ru[0] if non_ru else (isos[0] if isos else "")
-            if quick_iso in EXCLUDED_COUNTRIES:
-                continue
-            if pass_pref_only and quick_iso not in pref_set:
-                continue
-            if quick_iso and country_counts.get(quick_iso, 0) >= 3:
-                continue
-            seen_hp_stage2.add(hp)
-            if quick_iso:
-                country_counts[quick_iso] = country_counts.get(quick_iso, 0) + 1
-            stage2_candidates.append(n)
-
-    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} diverse servers...", flush=True)
-    max_probe_ms = max(args.max_ms * 2.5, args.fallback_max_ms * 1.5, 1200.0)
-    verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000, max_probe_ms=max_probe_ms)
-
-    # Pre-resolve every verified server hostname to IPv4 (defeats mobile carrier DNS blocking!)
-    # and check entry IP country/ASN so only genuine Russian whitelisted relays are selected.
-    resolved_verified: list[dict] = []
-    for n in verified:
+    # Pre-resolve Stage 1 winners and prioritize genuine Russian entry IP relays (real antizaglushka!)
+    stage1_resolved: list[dict] = []
+    seen_hp_s1: set[tuple[str, int]] = set()
+    for n in working[:150]:
         ipv4 = resolve_ipv4(n["host"])
         if not ipv4:
             continue
+        hp = (ipv4, n["port"])
+        if hp in seen_hp_s1:
+            continue
+        seen_hp_s1.add(hp)
         n["resolved_ipv4"] = ipv4
-        iso, label = resolve_country(n["name"], n["host"])
+        stage1_resolved.append(n)
+
+    s1_entry_info = batch_lookup_entry_ip_info([n["resolved_ipv4"] for n in stage1_resolved])
+    ru_candidates: list[dict] = []
+    for n in stage1_resolved:
+        cc, asn = s1_entry_info.get(n["resolved_ipv4"], ("", ""))
+        n["entry_cc"] = cc
+        n["entry_asn"] = asn
+        if asn in BLOCKED_ENTRY_ASNS:
+            continue
+        if cc == "RU":
+            n["is_wl"] = True
+            ru_candidates.append(n)
+
+    stage2_candidates = ru_candidates[:45]
+    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} RU-entry WL servers...", flush=True)
+    max_probe_ms = max(args.max_ms * 2.5, args.fallback_max_ms * 1.5, 1500.0)
+    verified = benchmark_sequential(
+        xray_exe,
+        stage2_candidates,
+        base_port=25000,
+        max_probe_ms=max_probe_ms,
+        bind_interface=args.interface,
+        detect_exit=True,
+    )
+
+    resolved_verified: list[dict] = []
+    for n in verified:
+        iso, label = resolve_country(n["name"], n["host"], entry_cc=n.get("entry_cc", ""), exit_cc=n.get("exit_cc", ""))
         n["country_iso"] = iso
         n["display_label"] = label
+        n["is_wl"] = True
         resolved_verified.append(n)
 
-    entry_info = batch_lookup_entry_ip_info([n["resolved_ipv4"] for n in resolved_verified])
-    if entry_info:
-        ru_filtered = []
-        for n in resolved_verified:
-            cc, asn = entry_info.get(n["resolved_ipv4"], ("", ""))
-            n["entry_cc"] = cc
-            n["entry_asn"] = asn
-            if asn in BLOCKED_ENTRY_ASNS:
-                continue
-            # Require entry relay IP to be inside Russia (RU) when GeoIP succeeded
-            if cc and cc != "RU":
-                continue
-            ru_filtered.append(n)
-        if ru_filtered:
-            resolved_verified = ru_filtered
-
-    # Deduplicate again by (resolved_ipv4, port) after domain pre-resolution
+    # Deduplicate again by (resolved_ipv4, port)
     deduped_verified: list[dict] = []
     seen_ip_port: set[tuple[str, int]] = set()
     for n in resolved_verified:
@@ -1445,7 +1591,7 @@ def main():
         if selected:
             used_fallback = True
 
-    # Fill remaining unique-country slots (up to `limit`) + guarantee mandatory USA from Russia-checked BLACK_VLESS_RUS Reality
+    # Fill remaining unique-country slots (up to `limit`) + guarantee mandatory USA from Russia-proven Tier-2 sources
     selected = fill_from_ru_checked_reality(
         xray_exe,
         flat_vless=flat_vless,
@@ -1454,6 +1600,7 @@ def main():
         limit=args.limit,
         required_countries=REQUIRED_COUNTRIES,
         excluded_countries=EXCLUDED_COUNTRIES,
+        bind_interface=args.interface,
     )
 
     mode_str = f"fallback <= {args.fallback_max_ms:.0f}ms" if used_fallback else f"strict <= {args.max_ms:.0f}ms"
@@ -1561,11 +1708,11 @@ def main():
     vless_lines = []
     if selected:
         # Always FIRST in sub.txt: "🇪🇺 Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
-        best_uri = rewrite_vless_host_clean(selected[0]["base_uri"], selected[0]["resolved_ipv4"])
+        best_uri = build_clean_vless_uri(selected[0]["parts"], selected[0]["resolved_ipv4"])
         vless_lines.append(rename_vless_uri(best_uri, AUTO_REMARK))
 
     for n, label in zip(selected, labels):
-        node_uri = rewrite_vless_host_clean(n["base_uri"], n["resolved_ipv4"])
+        node_uri = build_clean_vless_uri(n["parts"], n["resolved_ipv4"])
         vless_lines.append(rename_vless_uri(node_uri, label))
 
     plain_content = "\n".join(header_lines + vless_lines) + "\n"
