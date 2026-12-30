@@ -895,12 +895,14 @@ def main():
 
     working: list[dict] = []
     total_batches = (len(all_nodes) + args.batch_size - 1) // args.batch_size
-    for i in range(0, len(all_nodes), args.batch_size):
+    for batch_idx, i in enumerate(range(0, len(all_nodes), args.batch_size)):
         batch = all_nodes[i : i + args.batch_size]
         t0 = time.perf_counter()
-        res = run_xray_screen_batch(xray_exe, batch, base_port=24000, timeout=4.2)
+        # Rotate port range per batch to avoid Linux TIME_WAIT bind collisions
+        batch_base_port = 24000 + (batch_idx % 10) * 100
+        res = run_xray_screen_batch(xray_exe, batch, base_port=batch_base_port, timeout=4.2)
         working.extend(res)
-        print(f"Batch {i // args.batch_size + 1}/{total_batches}: {len(res)}/{len(batch)} HTTPS HEAD 204 ({time.perf_counter() - t0:.1f}s)", flush=True)
+        print(f"Batch {batch_idx + 1}/{total_batches}: {len(res)}/{len(batch)} HTTPS HEAD 204 ({time.perf_counter() - t0:.1f}s)", flush=True)
 
     working.sort(key=lambda x: x["screen_https_ms"])
     print(f"Passed Stage 1 HTTPS HEAD: {len(working)}/{len(all_nodes)}", flush=True)
@@ -979,9 +981,14 @@ def main():
     with open(args.status, "w", encoding="utf-8") as f:
         json.dump(status_data, f, ensure_ascii=False, indent=2)
 
-    if not selected and args.preserve_on_empty and os.path.isfile(args.output):
-        print(f"WARNING: 0 nodes qualified. Preserving existing subscription files.", flush=True)
-        return
+    ok_sources = sum(1 for v in source_stats.values() if v > 0)
+    if args.preserve_on_empty and os.path.isfile(args.output):
+        if not selected:
+            print("WARNING: 0 nodes qualified. Preserving existing subscription files.", flush=True)
+            return
+        if ok_sources <= 1 and len(selected) < 3:
+            print(f"WARNING: Only {ok_sources} source reachable and {len(selected)} nodes found. Preserving existing subscription files.", flush=True)
+            return
 
     # Clean labels already resolved: ONLY country flag (first, for Happ icon) + country name
     labels: list[str] = [n["display_label"] for n in selected]

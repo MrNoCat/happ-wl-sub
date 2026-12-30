@@ -4,6 +4,13 @@ on:
   schedule:
     # Автообновление каждые 2 часа
     - cron: "0 */2 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/build_sub.py"
+      - "sources.txt"
+      - ".github/workflows/update-sub.yml"
   workflow_dispatch:
     inputs:
       max_ms:
