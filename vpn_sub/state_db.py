@@ -15,7 +15,15 @@ import threading
 import time
 from typing import Any
 
-from .models import AvailabilityWindows, NetworkType, ProbeResult, QualityState, ServerNode, SpeedResult
+from .models import (
+    AvailabilityWindows,
+    NetworkType,
+    ProbeResult,
+    QualityState,
+    ServerNode,
+    SpeedResult,
+    probe_passes_sla,
+)
 
 
 SCHEMA_SQL = """
@@ -405,14 +413,19 @@ class StateDB:
         home_v = int(row["home_verified"])
         lte_v = int(row["lte_verified"])
 
-        eff_ms = probe.effective_latency_ms
+        sla_ok = probe_passes_sla(probe, max_ms=max_ms)
         strict_pass = (
-            probe.success
-            and eff_ms is not None
-            and eff_ms <= max_ms
+            sla_ok
             and probe.success_rate_pct >= 66.0
         )
-        clean_pass = strict_pass and probe.disconnect_count == 0 and probe.success_rate_pct >= 99.0
+        # Tail stability gate: extreme spikes (>120ms spread or >60ms stddev) mark Degraded, never Healthy
+        tail_stable = True
+        if probe.keepalive_med_ms is not None and probe.keepalive_max_ms is not None:
+            if (probe.keepalive_max_ms - probe.keepalive_med_ms) > 120.0:
+                tail_stable = False
+        if probe.latency_stddev_ms is not None and probe.latency_stddev_ms > 60.0:
+            tail_stable = False
+        clean_pass = strict_pass and tail_stable and probe.disconnect_count == 0 and probe.success_rate_pct >= 99.0
 
         if strict_pass:
             consec_ok += 1
@@ -507,27 +520,61 @@ class StateDB:
         self.conn.execute("UPDATE servers SET last_speed_ts = ? WHERE server_id = ?", (now, speed.server_id))
         self.conn.commit()
 
+    @staticmethod
+    def _row_passes_sla(r: sqlite3.Row, max_ms: float) -> bool:
+        if int(r["success"]) != 1:
+            return False
+        vals = [
+            float(v)
+            for v in (r["keepalive_med_ms"], r["keepalive_p95_ms"], r["keepalive_max_ms"])
+            if v is not None
+        ]
+        if vals:
+            return all(0.0 <= v <= max_ms for v in vals)
+        tot = r["total_https_ms"]
+        return tot is not None and 0.0 <= float(tot) <= max_ms
+
     def get_availability_windows(
         self,
         server_id: str,
         max_ms: float = 400.0,
         now_ts: float | None = None,
     ) -> AvailabilityWindows:
-        """Compute genuine 24h, 7d, and 30d availability percentages and 7d disconnect frequency from SQLite history."""
+        """
+        Compute honest availability windows from SQLite history using the strict <= max_ms SLA
+        across P50, P95, and Max:
+          - Never reports 24h / 7d / 30d percentages before the actual observation span covers
+            that window (24h, 168h, 720h respectively); leaves unmatured windows as None.
+          - Always reports actual observation_hours, first_seen_utc, observed_uptime_pct,
+            observed_samples, per-window sample counts, and 7d disconnect frequency.
+        """
         now = now_ts if now_ts is not None else time.time()
         cut_24h = now - 86400
         cut_7d = now - (7 * 86400)
         cut_30d = now - (30 * 86400)
         with self._lock:
+            first_row = self.conn.execute(
+                "SELECT MIN(checked_ts) AS first_ts FROM probe_history WHERE server_id = ?",
+                (server_id,),
+            ).fetchone()
             rows = self.conn.execute(
                 """
-                SELECT checked_ts, success, keepalive_med_ms, total_https_ms, disconnect_count, probes_attempted
+                SELECT checked_ts, success, keepalive_med_ms, keepalive_p95_ms, keepalive_max_ms,
+                       total_https_ms, disconnect_count, probes_attempted
                 FROM probe_history
                 WHERE server_id = ? AND checked_ts >= ?
                 ORDER BY checked_ts DESC
                 """,
                 (server_id, cut_30d),
             ).fetchall()
+
+        first_ts = float(first_row["first_ts"]) if (first_row and first_row["first_ts"] is not None) else None
+        obs_hours = round(max(0.0, (now - first_ts) / 3600.0), 2) if first_ts is not None else 0.0
+        first_seen_utc = (
+            datetime.fromtimestamp(first_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if first_ts is not None
+            else ""
+        )
 
         c24_ok = c24_tot = 0
         c7_ok = c7_tot = 0
@@ -537,8 +584,7 @@ class StateDB:
 
         for r in rows:
             ts = float(r["checked_ts"])
-            eff = r["keepalive_med_ms"] if r["keepalive_med_ms"] is not None else r["total_https_ms"]
-            is_ok = int(r["success"]) == 1 and eff is not None and float(eff) <= max_ms
+            is_ok = self._row_passes_sla(r, max_ms)
             c30_tot += 1
             if is_ok:
                 c30_ok += 1
@@ -553,13 +599,18 @@ class StateDB:
                 if is_ok:
                     c24_ok += 1
 
+        observed_pct = round((c30_ok / c30_tot) * 100.0, 2) if c30_tot else None
         return AvailabilityWindows(
-            uptime_24h_pct=round((c24_ok / c24_tot) * 100.0, 2) if c24_tot else None,
+            uptime_24h_pct=round((c24_ok / c24_tot) * 100.0, 2) if (c24_tot > 0 and obs_hours >= 24.0) else None,
             samples_24h=c24_tot,
-            uptime_7d_pct=round((c7_ok / c7_tot) * 100.0, 2) if c7_tot else None,
+            uptime_7d_pct=round((c7_ok / c7_tot) * 100.0, 2) if (c7_tot > 0 and obs_hours >= 168.0) else None,
             samples_7d=c7_tot,
-            uptime_30d_pct=round((c30_ok / c30_tot) * 100.0, 2) if c30_tot else None,
+            uptime_30d_pct=round((c30_ok / c30_tot) * 100.0, 2) if (c30_tot > 0 and obs_hours >= 720.0) else None,
             samples_30d=c30_tot,
+            observed_uptime_pct=observed_pct,
+            observed_samples=c30_tot,
+            observation_hours=obs_hours,
+            first_seen_utc=first_seen_utc,
             disconnect_rate_pct=round((disc_7d / att_7d) * 100.0, 2) if att_7d else 0.0,
             total_disconnects_7d=disc_7d,
         )
@@ -568,7 +619,7 @@ class StateDB:
         with self._lock:
             rows = self.conn.execute(
                 """
-                SELECT success, keepalive_med_ms, total_https_ms
+                SELECT success, keepalive_med_ms, keepalive_p95_ms, keepalive_max_ms, total_https_ms
                 FROM probe_history
                 WHERE server_id = ?
                 ORDER BY checked_ts DESC
@@ -578,11 +629,7 @@ class StateDB:
             ).fetchall()
         if not rows:
             return 0.0
-        ok = 0
-        for r in rows:
-            eff = r["keepalive_med_ms"] if r["keepalive_med_ms"] is not None else r["total_https_ms"]
-            if int(r["success"]) == 1 and eff is not None and float(eff) <= max_ms:
-                ok += 1
+        ok = sum(1 for r in rows if self._row_passes_sla(r, max_ms))
         return round((ok / len(rows)) * 100.0, 2)
 
     def get_latest_speed(self, server_id: str) -> SpeedResult | None:

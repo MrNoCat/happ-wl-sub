@@ -243,6 +243,153 @@ class TestReliabilityAndStress(unittest.TestCase):
             self.assertLessEqual(after_threads, base_threads, f"Leaked threads: {base_threads} -> {after_threads}")
             self.assertEqual(active_managed_count(), 0)
 
+    def test_transactional_publish_rolls_back_entire_bundle_on_mid_commit_fault(self):
+        """Inject an I/O fault halfway through committing 34 files and verify 100% rollback to previous valid bundle."""
+        import vpn_sub.publisher as pub_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = AppConfig()
+            node_v1 = parse_proxy_uri(
+                f"vless://{VALID_UUID}@95.85.226.142:443?encryption=none&security=reality&type=tcp"
+                f"&flow=xtls-rprx-vision&sni=yandex.ru&fp=chrome&pbk={VALID_PBK}&sid=02827ef8#NL"
+            )
+            node_v1.resolved_ipv4 = node_v1.host
+            node_v1.country_iso = "NL"
+            pr1 = ProbeResult(
+                node_v1.server_id, "p1", NetworkType.HOME, "2026-12-30T19:00:00Z", True,
+                keepalive_med_ms=60.0, keepalive_p95_ms=65.0, keepalive_max_ms=68.0,
+                probes_attempted=5, probes_passed=5, success_rate_pct=100.0,
+            )
+            sc1 = compute_score(60.0, 100.0, 2.0, 0, 12.0, 5.0, 0.0, 2.0, 100.0, probes_passed=5, tcp_connect_ms=20.0, cold_total_ms=150.0, p95_latency_ms=65.0, max_latency_ms=68.0)
+            q1 = QualifiedServer(node_v1, pr1, None, QualityState.HEALTHY, sc1, display_name="🇳🇱 Netherlands | XTLS")
+
+            ok1, _, _, _ = publish_all_feeds(td, cfg, [q1], [q1], q1, xray_exe=None, run_id="v1", updated_at_utc="2026-12-30T19:00:00Z")
+            self.assertTrue(ok1)
+            self.assertTrue(verify_published_integrity(td)[0])
+            with open(os.path.join(td, "sub.txt"), encoding="utf-8") as f:
+                v1_sub = f.read()
+            with open(os.path.join(td, "manifest.json"), encoding="utf-8") as f:
+                v1_manifest = f.read()
+
+            # Build v2 bundle (different server) and inject OSError on the 10th file replacement!
+            node_v2 = parse_proxy_uri(
+                f"vless://{VALID_UUID}@78.159.240.192:443?encryption=none&security=reality&type=tcp"
+                f"&flow=xtls-rprx-vision&sni=yandex.ru&fp=chrome&pbk={VALID_PBK}&sid=02827ef8#DE"
+            )
+            node_v2.resolved_ipv4 = node_v2.host
+            node_v2.country_iso = "DE"
+            pr2 = ProbeResult(
+                node_v2.server_id, "p1", NetworkType.HOME, "2026-12-30T19:05:00Z", True,
+                keepalive_med_ms=70.0, keepalive_p95_ms=75.0, keepalive_max_ms=78.0,
+                probes_attempted=5, probes_passed=5, success_rate_pct=100.0,
+            )
+            sc2 = compute_score(70.0, 100.0, 2.0, 0, 12.0, 5.0, 0.0, 2.0, 100.0, probes_passed=5, tcp_connect_ms=20.0, cold_total_ms=150.0, p95_latency_ms=75.0, max_latency_ms=78.0)
+            q2 = QualifiedServer(node_v2, pr2, None, QualityState.HEALTHY, sc2, display_name="🇩🇪 Germany | XTLS")
+
+            real_replace = pub_mod._commit_file_replace
+            calls = {"n": 0}
+
+            def _faulty_replace(src, dst):
+                calls["n"] += 1
+                if calls["n"] == 10:
+                    raise OSError("Simulated disk I/O error mid-publish")
+                return real_replace(src, dst)
+
+            with patch("vpn_sub.publisher._commit_file_replace", side_effect=_faulty_replace):
+                ok2, _, warnings2, preserved2 = publish_all_feeds(
+                    td, cfg, [q2], [q2], q2, xray_exe=None, run_id="v2", updated_at_utc="2026-12-30T19:05:00Z",
+                )
+
+            self.assertFalse(ok2)
+            self.assertTrue(preserved2)
+            self.assertTrue(any("publish_commit_failed_rolled_back" in w for w in warnings2), warnings2)
+            # ENTIRE v1 bundle + manifest MUST be intact after automatic rollback!
+            with open(os.path.join(td, "sub.txt"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), v1_sub)
+            with open(os.path.join(td, "manifest.json"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), v1_manifest)
+            ok_v, errs_v = verify_published_integrity(td)
+            self.assertTrue(ok_v, f"Post-rollback integrity broken: {errs_v}")
+
+    @unittest.skipUnless(os.path.isfile(XRAY_EXE), "Local xray.exe not present")
+    def test_os_hard_kill_crash_recovery_job_object_lock_and_sqlite(self):
+        """
+        Real OS-level abrupt crash test (TerminateProcess / child.kill()):
+          1. Separate Python child acquires lockfile, writes to StateDB, spawns real xray.exe via ManagedXrayProcess.
+          2. Parent hard-kills child (bypassing all Python finally/atexit handlers).
+          3. Verifies: Windows Job Object terminated grandchild xray.exe, lockfile immediately reclaimed,
+             and SQLite DB opens cleanly with PRAGMA quick_check == ok!
+        """
+        with tempfile.TemporaryDirectory() as td:
+            lock_p = os.path.join(td, "crash.lock")
+            db_p = os.path.join(td, "crash.db")
+            ready_p = os.path.join(td, "ready.json")
+            worker_code = f"""
+import json, os, sys, time
+sys.path.insert(0, {REPO_DIR!r})
+from scripts.auto_update_local import acquire_lock
+from vpn_sub.proc_manager import ManagedXrayProcess
+from vpn_sub.state_db import StateDB
+
+assert acquire_lock({lock_p!r})
+db = StateDB({db_p!r})
+db.set_meta("before_crash", "persisted_ok")
+cfg = {{
+    "log": {{"loglevel": "none"}},
+    "inbounds": [{{"tag": "in0", "listen": "127.0.0.1", "port": 25994, "protocol": "http"}}],
+    "outbounds": [{{"tag": "out0", "protocol": "freedom"}}],
+}}
+with ManagedXrayProcess({XRAY_EXE!r}, cfg, ready_port=25994) as mx:
+    assert mx.started
+    with open({ready_p!r}, "w", encoding="utf-8") as f:
+        json.dump({{"py_pid": os.getpid(), "xray_pid": mx.proc.pid}}, f)
+    time.sleep(30)
+"""
+            child = subprocess.Popen([sys.executable, "-c", worker_code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            xray_pid = 0
+            try:
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and not os.path.isfile(ready_p):
+                    if child.poll() is not None:
+                        out, err = child.communicate()
+                        self.fail(f"Crash worker exited early: {out.decode('utf-8','ignore')} {err.decode('utf-8','ignore')}")
+                    time.sleep(0.1)
+                self.assertTrue(os.path.isfile(ready_p), "Crash worker did not become ready in time")
+                with open(ready_p, encoding="utf-8") as rf:
+                    info = json.load(rf)
+                xray_pid = int(info["xray_pid"])
+                self.assertTrue(is_pid_alive(xray_pid), "Grandchild xray.exe should be alive before hard kill")
+
+                # HARD OS KILL (TerminateProcess on Windows / SIGKILL on POSIX) — NO finally, NO atexit!
+                child.kill()
+                child.wait(timeout=5)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=5)
+                for pipe in (child.stdout, child.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except Exception:
+                            pass
+
+            # Give Windows kernel up to 2s to finish tearing down the Job Object
+            dead_deadline = time.monotonic() + 2.5
+            while time.monotonic() < dead_deadline and is_pid_alive(xray_pid):
+                time.sleep(0.1)
+
+            # 1. Grandchild xray.exe MUST be dead (zero orphan processes after hard crash!)
+            self.assertFalse(is_pid_alive(xray_pid), f"Orphan xray.exe (PID {xray_pid}) survived parent hard kill!")
+            # 2. Stale lockfile from hard-killed worker MUST be immediately reclaimed!
+            self.assertTrue(acquire_lock(lock_path=lock_p, stale_sec=1200))
+            release_lock(lock_path=lock_p)
+            # 3. SQLite DB MUST open cleanly with intact committed state!
+            db_after = StateDB(db_p)
+            self.assertFalse(db_after.recovered_from_corruption)
+            self.assertEqual(db_after.get_meta("before_crash"), "persisted_ok")
+            db_after.close()
+
 
 if __name__ == "__main__":
     unittest.main()

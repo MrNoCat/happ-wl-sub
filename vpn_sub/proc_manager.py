@@ -136,6 +136,57 @@ def get_process_handle_count() -> int | None:
     return None
 
 
+def get_process_memory_mb() -> tuple[float | None, float | None]:
+    """
+    Return (rss_working_set_mb, private_commit_mb) for the current process
+    using 64-bit-safe Windows GetProcessMemoryInfo or Linux /proc/self/status.
+    """
+    if IS_WINDOWS:
+        try:
+            class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                    ("PrivateUsage", ctypes.c_size_t),
+                ]
+
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            psapi = ctypes.windll.psapi
+            psapi.GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+            pmc = PROCESS_MEMORY_COUNTERS_EX()
+            pmc.cb = ctypes.sizeof(pmc)
+            if psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+                return (
+                    round(pmc.WorkingSetSize / (1024.0 * 1024.0), 2),
+                    round(pmc.PrivateUsage / (1024.0 * 1024.0), 2),
+                )
+        except Exception:
+            return None, None
+    else:
+        try:
+            rss_kb = None
+            with open("/proc/self/status", "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        rss_kb = float(line.split()[1])
+                        break
+            if rss_kb is not None:
+                return round(rss_kb / 1024.0, 2), None
+        except Exception:
+            return None, None
+    return None, None
+
+
 def is_pid_alive(pid: int) -> bool:
     """Check whether an OS process with the given PID is currently running (Windows & POSIX)."""
     if pid <= 0:

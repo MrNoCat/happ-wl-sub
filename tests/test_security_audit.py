@@ -17,9 +17,13 @@ from vpn_sub.models import NetworkType, ProbeResult, ProtocolType, QualifiedServ
 from vpn_sub.parsers import parse_proxy_uri
 from vpn_sub.publisher import publish_all_feeds, verify_published_integrity, write_integrity_manifest
 from vpn_sub.security import (
+    PinnedSafeHTTPSConnection,
     SafeRedirectHandler,
     audit_public_files_for_leaks,
     extract_private_secrets,
+    is_internal_or_reserved_ip,
+    resolve_all_safe_ips,
+    validate_public_host,
     validate_source_url,
 )
 
@@ -183,6 +187,145 @@ class TestSecurityAuditStage2(unittest.TestCase):
                 )
                 urls.append(url)
         self.assertGreaterEqual(len(urls), 2)
+
+    def test_ipv6_transition_and_obfuscated_ipv4_ssrf_bypasses_blocked(self):
+        # Every one of these previously bypassed naive `ip.is_global` or hostname regex checks!
+        bad_ips = [
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::10.0.0.1",
+            "::127.0.0.1",
+            "::169.254.169.254",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "2002:7f00:0001::1",
+            "2002:a9fe:a9fe::1",
+            "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+            "100::1",
+            "2001:db8::1",
+            "fe80::1%eth0",
+            "[::1]",
+        ]
+        for addr in bad_ips:
+            self.assertTrue(is_internal_or_reserved_ip(addr), f"IPv6 bypass NOT blocked: {addr}")
+            self.assertFalse(validate_public_host(addr, allow_cloudflare=True), f"Host check allowed: {addr}")
+
+        # Obfuscated IPv4 literals MUST be rejected by validate_public_host
+        for obf in ("0177.0.0.1", "0x7f000001", "2130706433", "127.1", "0x7f.0.0.1", "169.254.169.254"):
+            self.assertFalse(validate_public_host(obf, allow_cloudflare=True), f"Obfuscated IPv4 allowed: {obf}")
+
+    def test_dns_rebinding_prevented_by_pinned_single_lookup_and_dual_record_poison_block(self):
+        import socket
+        from unittest.mock import MagicMock, patch
+
+        # 1. Dual-record response containing ONE public + ONE NAT64 internal IPv6 MUST be rejected entirely!
+        poisoned_dns = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("64:ff9b::127.0.0.1", 443, 0, 0)),
+        ]
+        with patch("socket.getaddrinfo", return_value=poisoned_dns):
+            self.assertEqual(resolve_all_safe_ips("rebind.example.net", 443), [])
+
+        # 2. TOCTOU DNS rebinding simulation: call #1 returns public IP, call #2 would return 127.0.0.1.
+        # PinnedSafeHTTPSConnection MUST only resolve ONCE and connect TCP to the pinned public IP literal!
+        dns_calls = {"n": 0}
+
+        def _rebinding_getaddrinfo(host, port, *args, **kwargs):
+            dns_calls["n"] += 1
+            if dns_calls["n"] == 1:
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+
+        connected_targets = []
+        fake_sock = MagicMock()
+        fake_ctx = MagicMock()
+        fake_ctx.wrap_socket.return_value = MagicMock()
+
+        def _fake_create_conn(addr, *args, **kwargs):
+            connected_targets.append(addr)
+            return fake_sock
+
+        with (
+            patch("socket.getaddrinfo", side_effect=_rebinding_getaddrinfo),
+            patch("socket.create_connection", side_effect=_fake_create_conn),
+        ):
+            conn = PinnedSafeHTTPSConnection("rebind.example.net", 443, context=fake_ctx)
+            conn.connect()
+
+        self.assertEqual(dns_calls["n"], 1)
+        self.assertEqual(connected_targets, [("93.184.216.34", 443)])
+        fake_ctx.wrap_socket.assert_called_once_with(fake_sock, server_hostname="rebind.example.net")
+
+    def test_redirect_handler_blocks_loops_and_strips_sensitive_headers_cross_origin(self):
+        handler = SafeRedirectHandler()
+        req = urllib.request.Request(
+            "https://origin-a.example.net/sub.txt",
+            headers={"Authorization": "Bearer supersecret", "Cookie": "sid=123"},
+        )
+        # Cross-host HTTPS redirect must strip Authorization & Cookie
+        new_req = handler.redirect_request(req, None, 302, "Found", {}, "https://origin-b.example.net/sub.txt")
+        self.assertIsNotNone(new_req)
+        self.assertFalse(new_req.has_header("Authorization"))
+        self.assertFalse(new_req.has_header("Cookie"))
+        # Redirect loop back to origin-a MUST be blocked
+        with self.assertRaises(urllib.error.URLError) as ctx:
+            handler.redirect_request(new_req, None, 302, "Found", {}, "https://origin-a.example.net/sub.txt")
+        self.assertIn("redirect loop", str(ctx.exception).lower())
+
+    def test_private_credentials_isolated_from_public_repo_and_base64_leak_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = AppConfig()
+            cfg.publish_mode = "public_repo"
+            priv_uuid = "cafebabe-1234-5678-90ab-cdef12345678"
+            priv_node = ServerNode(
+                server_id="priv1", protocol_type=ProtocolType.VLESS_XTLS, protocol_family="vless",
+                host="95.85.226.142", resolved_ipv4="95.85.226.142", port=443,
+                transport="tcp", security="reality", sni="yandex.ru", raw_remark="NL",
+                source="private:direct", source_tier="private", server_authorization="owner_authorized",
+                country_iso="NL",
+                params={"uuid": priv_uuid, "flow": "xtls-rprx-vision", "fp": "chrome", "pbk": VALID_PBK, "sid": "02827ef8", "spx": "", "alpn": [], "path": "", "host_hdr": "", "serviceName": "", "mode": ""},
+            )
+            pr = ProbeResult(
+                server_id="priv1", probe_id="p1", network_type=NetworkType.HOME,
+                timestamp_utc="2026-12-30T19:00:00Z", success=True,
+                keepalive_med_ms=50.0, keepalive_p95_ms=55.0, keepalive_max_ms=58.0,
+                probes_attempted=5, probes_passed=5, success_rate_pct=100.0,
+            )
+            q_priv = QualifiedServer(
+                node=priv_node, probe=pr, speed=None, state=QualityState.HEALTHY,
+                score=ScoreBreakdown(85, 98, 0, 100, 65.0, 55.0, "medium", [], True),
+                display_name="🇳🇱 Netherlands | XTLS",
+            )
+            # In public_repo mode, private node MUST NOT be published into public files!
+            ok, _, warnings, _ = publish_all_feeds(
+                td, cfg, [q_priv], [q_priv], q_priv, xray_exe=None, private_secrets=[priv_uuid],
+            )
+            self.assertFalse(ok)
+            self.assertTrue(any("Privacy gate excluded private server" in w for w in warnings), warnings)
+
+            # Even if someone manually base64-encodes private UUID into sub_base64.txt, audit catches it!
+            b64_payload = base64.b64encode(f"vless://{priv_uuid}@95.85.226.142:443#Leak".encode()).decode()
+            with open(os.path.join(td, "sub_base64.txt"), "w", encoding="utf-8") as f:
+                f.write(b64_payload + "\n")
+            findings = audit_public_files_for_leaks(td, [priv_uuid])
+            self.assertIn("private_secret_leak_in:sub_base64.txt", findings)
+
+    def test_xray_ssrf_blackhole_configs_pass_real_xray_test(self):
+        xray_exe = os.path.join(REPO_DIR, "xray_bin", "xray.exe")
+        if not os.path.isfile(xray_exe):
+            self.skipTest("Local xray.exe not present")
+        from vpn_sub.compat import validate_xray_json_configs
+        from vpn_sub.pipeline import _build_interface_proxy_config
+        from vpn_sub.prober import build_bench_xray_config
+
+        node = parse_proxy_uri(
+            f"vless://{VALID_UUID}@95.85.226.142:443?encryption=none&security=reality&type=tcp"
+            f"&sni=yandex.ru&fp=chrome&pbk={VALID_PBK}&sid=02827ef8#NL"
+        )
+        bench_cfg = build_bench_xray_config([node], 25943, flat_schema=True)
+        iface_cfg = _build_interface_proxy_config("Ethernet", port=25944)
+        ok, errs = validate_xray_json_configs(xray_exe, [bench_cfg, iface_cfg])
+        self.assertTrue(ok, f"Xray SSRF routing config failed xray -test: {errs}")
 
 
 if __name__ == "__main__":

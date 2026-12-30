@@ -11,4 +11,7 @@ state.db.bak
 state.db.bak.tmp
 state.db.corrupt.*
 config/private_sources.local.json
+private_feeds/
+.publish_staging_*
+.publish_rollback_*
 *.probe.json

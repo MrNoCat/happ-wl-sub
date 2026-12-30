@@ -40,7 +40,7 @@ vpn_sub/publisher.py    — Happ/Incy compat + `xray run -test` + атомарн
    ```
 3. Просмотр логов: `auto_update.log`, `report.md`, `status.json`.
 
-## 2. Подключение собственных VPS / авторизованных подписок
+## 2. Подключение собственных VPS / авторизованных подписок (рекомендуется для production)
 
 Скопируйте `config/private_sources.example.json` → `config/private_sources.local.json` (файл в `.gitignore` и никогда не попадает в git) или задайте переменную окружения `VPN_SUB_PRIVATE_SOURCES`.
 
@@ -50,6 +50,11 @@ vpn_sub/publisher.py    — Happ/Incy compat + `xray run -test` + атомарн
   "direct_uris": ["vless://...", "hysteria2://..."]
 }
 ```
+
+> **Изоляция приватных ключей (`publish_mode`):**
+> - При `publish_mode = "public_repo"` (по умолчанию для публичного GitHub-репозитория) серверы уровня `private` **никогда** не попадают в публичные `sub.txt` / `feeds/*`; приватная подписка пишется исключительно в локальную gitignored-папку `private_feeds/`.
+> - Чтобы полностью отключить сторонние публичные списки из `sources.txt` и проверять **только** собственные/авторизованные серверы, включите `"authorized_sources_only": true` в `config/settings.json` или запустите `python -m vpn_sub run --authorized-only`.
+> - Для раздачи приватной подписки с собственного закрытого VPS используйте `--publish-mode private_endpoint`.
 
 ## 3. Подключение мобильного LTE probe-агента (честная группа LTE)
 
@@ -83,12 +88,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now vpn-sub.service
 ```
 
-## 5. Проверка целостности и запуск автоматического аудита
+## 5. Проверка целостности, регрессионный аудит и длительное нагрузочное тестирование
 
 ```bash
-# Проверка SHA-256 всех опубликованных файлов и аудит утечек секретов
+# Проверка SHA-256 всех 32 опубликованных файлов и аудит утечек приватных секретов/ключей
 python -m vpn_sub verify-integrity
 
-# Полный набор unit-, security-, regression- и stress/leak-тестов
+# Полный набор unit-, security-, SSRF/IPv6/DNS-rebinding-, crash-kill- и rollback-тестов (50 тестов)
 python -m unittest discover -s tests -v
+
+# Длительный нагрузочный soak-тест (120 секунд, мониторинг RSS, Private RAM, py_heap, хэндлов и WAL)
+python scripts/load_soak_test.py --duration 120 --interval 10
 ```

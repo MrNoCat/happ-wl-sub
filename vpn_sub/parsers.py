@@ -527,6 +527,77 @@ def _parse_shadowsocks(line: str, source: str, source_tier: str, allow_cf: bool)
     )
 
 
+def authorization_for_tier(source_tier: str) -> str:
+    t = (source_tier or "public").strip().lower()
+    if t == "private":
+        return "owner_authorized"
+    if t == "provider_authorized":
+        return "provider_authorized"
+    return "community_unverified_owner"
+
+
+def parse_proxy_uri_with_reason(
+    line: str,
+    source: str = "unknown",
+    source_tier: str = "public",
+    allow_cloudflare: bool = False,
+) -> tuple[ServerNode | None, str]:
+    """
+    Parse any supported proxy URI into a validated ServerNode and return (node, reason).
+    On success returns (node, 'ok'). On failure returns (None, <single canonical reason code>)
+    so accounting strictly preserves: raw_entries_processed == valid_parsed + sum(rejection_reasons).
+    """
+    text = (line or "").strip()
+    if not text or text.startswith("#"):
+        return None, "empty_or_comment"
+    if len(text) > 4096:
+        return None, "uri_too_long"
+    if has_control_chars(text) or has_crlf_or_header_injection(text):
+        return None, "control_or_crlf_chars"
+
+    low = text.lower()
+    if not low.startswith(("vless://", "hysteria2://", "hy2://", "trojan://", "ss://")):
+        return None, "unsupported_scheme"
+
+    try:
+        if low.startswith("vless://"):
+            node = _parse_vless(text, source, source_tier, allow_cloudflare)
+        elif low.startswith(("hysteria2://", "hy2://")):
+            node = _parse_hysteria2(text, source, source_tier, allow_cloudflare)
+        elif low.startswith("trojan://"):
+            node = _parse_trojan(text, source, source_tier, allow_cloudflare)
+        else:
+            node = _parse_shadowsocks(text, source, source_tier, allow_cloudflare)
+    except Exception:
+        return None, "malformed_uri_or_params"
+
+    if node is not None:
+        node.server_authorization = authorization_for_tier(source_tier)
+        return node, "ok"
+
+    # Classify exact primary rejection reason (1 config -> 1 reason)
+    if any(k in low for k in ("allowinsecure=1", "allowinsecure=true", "allowinsecure=yes", "insecure=1", "insecure=true", "insecure=yes")):
+        return None, "allow_insecure_tls"
+    try:
+        u = urllib.parse.urlsplit(text)
+        host = u.hostname or ""
+        if host and not validate_public_host(host, allow_cloudflare=True):
+            return None, "ssrf_or_internal_host"
+        if not allow_cloudflare and host and not validate_public_host(host, allow_cloudflare=False):
+            return None, "cloudflare_or_trap_blocked"
+        qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
+        sni = (qs.get("sni", [""])[0] or qs.get("host", [""])[0] or "").strip()
+        if not allow_cloudflare and sni and is_blocked_trap_domain(sni):
+            return None, "cloudflare_or_trap_blocked"
+    except Exception:
+        pass
+    if low.startswith("ss://"):
+        return None, "weak_or_unsupported_ss"
+    if "security=reality" in low:
+        return None, "invalid_reality_params"
+    return None, "malformed_uri_or_params"
+
+
 def parse_proxy_uri(
     line: str,
     source: str = "unknown",
@@ -534,22 +605,13 @@ def parse_proxy_uri(
     allow_cloudflare: bool = False,
 ) -> ServerNode | None:
     """Parse any supported proxy URI into a validated ServerNode, or return None if invalid/insecure."""
-    text = (line or "").strip()
-    if not text or text.startswith("#") or len(text) > 4096 or has_control_chars(text):
-        return None
-    low = text.lower()
-    try:
-        if low.startswith("vless://"):
-            return _parse_vless(text, source, source_tier, allow_cloudflare)
-        if low.startswith(("hysteria2://", "hy2://")):
-            return _parse_hysteria2(text, source, source_tier, allow_cloudflare)
-        if low.startswith("trojan://"):
-            return _parse_trojan(text, source, source_tier, allow_cloudflare)
-        if low.startswith("ss://"):
-            return _parse_shadowsocks(text, source, source_tier, allow_cloudflare)
-    except Exception:
-        return None
-    return None
+    node, _ = parse_proxy_uri_with_reason(
+        line,
+        source=source,
+        source_tier=source_tier,
+        allow_cloudflare=allow_cloudflare,
+    )
+    return node
 
 
 def deduplicate_nodes(nodes: list[ServerNode]) -> tuple[list[ServerNode], int]:
@@ -557,7 +619,7 @@ def deduplicate_nodes(nodes: list[ServerNode]) -> tuple[list[ServerNode], int]:
     Remove duplicate servers across both server_id and endpoint tuple
     (protocol_family, resolved_ip_or_host, port, transport, sni), preferring private > whitelist > public.
     """
-    tier_rank = {"private": 0, "whitelist": 1, "public": 2}
+    tier_rank = {"private": 0, "provider_authorized": 1, "whitelist": 2, "public": 3}
     ordered = sorted(nodes, key=lambda n: tier_rank.get(n.source_tier, 9))
     seen_ids: set[str] = set()
     seen_endpoints: set[tuple[str, str, int, str, str]] = set()

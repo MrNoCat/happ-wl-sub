@@ -1,12 +1,19 @@
-# Authorized public sources ONLY — every repository below has an audited SPDX open-source license
-# permitting redistribution (verified via GitHub /license API):
-#   - igareck/vpn-configs-for-russia : GPL-3.0
-#   - pie-with-jam/PulseProxy        : GPL-3.0
-#   - barry-far/V2ray-Config         : MIT
-#   - Danialsamadi/v2go              : GPL-3.0
+# Public community sources with audited GitHub repository SPDX licenses:
+#   - igareck/vpn-configs-for-russia : repo license GPL-3.0
+#   - pie-with-jam/PulseProxy        : repo license GPL-3.0
+#   - barry-far/V2ray-Config         : repo license MIT
+#   - Danialsamadi/v2go              : repo license GPL-3.0
+#
+# IMPORTANT AUTHORIZATION NOTICE (v2.2):
+#   An open-source license on a GitHub repository covers ONLY the repository code/files —
+#   it does NOT prove explicit server-owner authorization for third-party VPN endpoints
+#   aggregated from public channels. All entries loaded from this file are tagged
+#   `server_authorization="community_unverified_owner"`.
+#   For production / strictly owner-authorized deployments, put your own VPS or authorized
+#   subscriptions in `config/private_sources.local.json` (gitignored) and enable
+#   `"authorized_sources_only": true` (or CLI `--authorized-only`).
 #
 # Format: <tier>|<https_url>   (tier = whitelist | public)
-# Private VPS / authorized personal feeds belong strictly in config/private_sources.local.json (gitignored).
 
 # --- Russian anti-TSPU / whitelist sources (igareck/vpn-configs-for-russia, GPL-3.0) ---
 whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt

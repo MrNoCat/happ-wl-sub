@@ -1,4 +1,4 @@
-"""Real-data statistics aggregation and monitoring report generation (status.json + report.md)."""
+"""Reconciled real-data statistics aggregation and monitoring report generation (status.json + report.md)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 import statistics
 from typing import Any
 
+from .compat import check_client_spec_compatibility
 from .config import AppConfig
 from .models import (
     LatencyCategory,
@@ -14,8 +15,17 @@ from .models import (
     QualifiedServer,
     RunMetrics,
     classify_latency,
+    probe_passes_sla,
 )
 from .prober import compute_percentile
+
+
+def _fmt_obs_span(hours: float) -> str:
+    if hours < 1.0:
+        return f"{round(hours * 60)}m"
+    if hours < 48.0:
+        return f"{round(hours, 1)}h"
+    return f"{round(hours / 24.0, 1)}d"
 
 
 def compute_run_metrics(
@@ -24,9 +34,16 @@ def compute_run_metrics(
     started_at_utc: str,
     finished_at_utc: str,
     duration_sec: float,
-    total_fetched: int,
+    raw_entries_processed: int,
+    valid_parsed: int,
     duplicates_removed: int,
+    unique_servers: int,
     invalid_rejected: int,
+    rejection_reasons: dict[str, int],
+    quarantine_skipped: int,
+    seed_direct_to_stage2: int,
+    stage1_screened: int,
+    stage1_passed: int,
     all_probes: list[ProbeResult],
     published_slots: list[QualifiedServer],
     leader: QualifiedServer | None,
@@ -38,23 +55,41 @@ def compute_run_metrics(
     private_servers_checked: int = 0,
     private_servers_working: int = 0,
     integrity_verified: bool = False,
+    rollback_performed: bool = False,
+    xray_core_valid: bool = False,
 ) -> RunMetrics:
-    """Compute all Stage-2 telemetry statistics strictly from real measurement records."""
+    """
+    Compute all Stage-3 reconciled telemetry statistics with strict accounting invariants:
+      - raw_entries_processed == valid_parsed + invalid_rejected
+      - valid_parsed          == unique_servers + duplicates_removed
+      - unique_servers        == stage1_screened + seed_direct_to_stage2 + quarantine_skipped
+      - total_checked         == working_count + over_400ms_count + stage2_failed_count
+      - strict <= max_ms SLA applies consistently to P50, P95, AND Max!
+    """
+    max_ms = cfg.quality.max_latency_ms
     total_checked = len(all_probes)
-    working_probes = [
-        p for p in all_probes
-        if p.success and p.effective_latency_ms is not None and p.effective_latency_ms <= cfg.quality.max_latency_ms
-    ]
-    over_400 = [
-        p for p in all_probes
-        if p.success and p.effective_latency_ms is not None and p.effective_latency_ms > cfg.quality.max_latency_ms
-    ]
+    working_probes: list[ProbeResult] = []
+    over_400_probes: list[ProbeResult] = []
+    failed_probes: list[ProbeResult] = []
+    stage2_failure_reasons: dict[str, int] = {}
 
-    latencies = [float(p.effective_latency_ms) for p in working_probes if p.effective_latency_ms is not None]
-    mean_ms = round(sum(latencies) / len(latencies), 1) if latencies else None
-    med_ms = round(statistics.median(latencies), 1) if latencies else None
-    p95_ms = compute_percentile(latencies, 95.0)
-    max_ms_val = round(max(latencies), 1) if latencies else None
+    for p in all_probes:
+        if probe_passes_sla(p, max_ms=max_ms):
+            working_probes.append(p)
+        elif p.success and p.sla_latency_ms is not None and p.sla_latency_ms > max_ms:
+            over_400_probes.append(p)
+        else:
+            failed_probes.append(p)
+            reason = p.error_type or "probe_failed"
+            stage2_failure_reasons[reason] = stage2_failure_reasons.get(reason, 0) + 1
+
+    # Latency distribution across SLA-passing working servers (using repeat median P50 + worst SLA)
+    med_latencies = [float(p.effective_latency_ms) for p in working_probes if p.effective_latency_ms is not None]
+    sla_latencies = [float(p.sla_latency_ms) for p in working_probes if p.sla_latency_ms is not None]
+    mean_ms = round(sum(med_latencies) / len(med_latencies), 1) if med_latencies else None
+    med_ms = round(statistics.median(med_latencies), 1) if med_latencies else None
+    p95_ms = compute_percentile(sla_latencies, 95.0)
+    max_ms_val = round(max(sla_latencies), 1) if sla_latencies else None
     avail_pct = round((len(working_probes) / total_checked) * 100.0, 2) if total_checked > 0 else 0.0
 
     buckets: dict[str, int] = {
@@ -65,22 +100,53 @@ def compute_run_metrics(
         LatencyCategory.EXCLUDED.value: 0,
     }
     for p in all_probes:
-        cat = classify_latency(p.effective_latency_ms, max_ms=cfg.quality.max_latency_ms) if p.success else LatencyCategory.EXCLUDED
+        cat = classify_latency(p.sla_latency_ms, max_ms=max_ms) if p.success else LatencyCategory.EXCLUDED
         buckets[cat.value] = buckets.get(cat.value, 0) + 1
 
     country_dist: dict[str, int] = {}
     proto_dist: dict[str, int] = {}
     tier_dist: dict[str, int] = {}
+    auth_dist: dict[str, int] = {}
     geo_verified_cnt = 0
     geo_mismatch_cnt = 0
+    happ_pass = happ_warn = happ_fail = 0
+    incy_pass = incy_warn = incy_fail = 0
+    syntax_pass = 0
+
     for item in published_slots:
         country_dist[item.node.country_iso] = country_dist.get(item.node.country_iso, 0) + 1
         proto_dist[item.node.protocol_type.value] = proto_dist.get(item.node.protocol_type.value, 0) + 1
         tier_dist[item.node.source_tier] = tier_dist.get(item.node.source_tier, 0) + 1
+        auth_dist[item.node.server_authorization] = auth_dist.get(item.node.server_authorization, 0) + 1
         if item.node.geo_verified:
             geo_verified_cnt += 1
         if item.node.geo_mismatch:
             geo_mismatch_cnt += 1
+
+        crep = check_client_spec_compatibility(item.node, item.display_name, profile_title=cfg.profile_title)
+        if crep["syntax_valid"]:
+            syntax_pass += 1
+        if crep["happ_spec_status"] == "pass":
+            happ_pass += 1
+        elif crep["happ_spec_status"] == "warn":
+            happ_warn += 1
+        else:
+            happ_fail += 1
+        if crep["incy_spec_status"] == "pass":
+            incy_pass += 1
+        elif crep["incy_spec_status"] == "warn":
+            incy_warn += 1
+        else:
+            incy_fail += 1
+
+    compat_summary = {
+        "syntax_valid_count": syntax_pass,
+        "published_total": len(published_slots),
+        "xray_core_test_passed": xray_core_valid,
+        "happ_static_spec": {"pass": happ_pass, "warn": happ_warn, "fail": happ_fail},
+        "incy_static_spec": {"pass": incy_pass, "warn": incy_warn, "fail": incy_fail},
+        "client_runtime_verified": "unverified_on_device",
+    }
 
     return RunMetrics(
         run_id=run_id,
@@ -89,12 +155,22 @@ def compute_run_metrics(
         started_at_utc=started_at_utc,
         finished_at_utc=finished_at_utc,
         duration_sec=round(duration_sec, 1),
-        total_fetched=total_fetched,
+        total_fetched=raw_entries_processed,
+        raw_entries_processed=raw_entries_processed,
+        valid_parsed=valid_parsed,
         duplicates_removed=duplicates_removed,
+        unique_servers=unique_servers,
         invalid_rejected=invalid_rejected,
+        rejection_reasons=dict(sorted(rejection_reasons.items())),
+        quarantine_skipped=quarantine_skipped,
+        seed_direct_to_stage2=seed_direct_to_stage2,
+        stage1_screened=stage1_screened,
+        stage1_passed=stage1_passed,
         total_checked=total_checked,
         working_count=len(working_probes),
-        over_400ms_count=len(over_400),
+        over_400ms_count=len(over_400_probes),
+        stage2_failed_count=len(failed_probes),
+        stage2_failure_reasons=dict(sorted(stage2_failure_reasons.items())),
         published_count=len(published_slots),
         mean_latency_ms=mean_ms,
         median_latency_ms=med_ms,
@@ -104,10 +180,12 @@ def compute_run_metrics(
         country_distribution=country_dist,
         protocol_distribution=proto_dist,
         source_tier_distribution=tier_dist,
+        authorization_distribution=auth_dist,
         latency_buckets=buckets,
         state_distribution=state_distribution,
         source_stats=source_stats,
         feed_counts=feed_counts,
+        compatibility_summary=compat_summary,
         auto_leader_id=leader.node.server_id if leader else "",
         auto_leader_name=leader.display_name if leader else "",
         auto_leader_score=leader.score.total_score if leader else None,
@@ -117,6 +195,7 @@ def compute_run_metrics(
         private_servers_checked=private_servers_checked,
         private_servers_working=private_servers_working,
         fallback_preserved=fallback_preserved,
+        rollback_performed=rollback_performed,
         integrity_verified=integrity_verified,
         warnings=warnings,
     )
@@ -129,12 +208,13 @@ def write_status_and_report(
     published_slots: list[QualifiedServer],
     adaptive_adjustments: list[str] | None = None,
 ):
-    """Atomically write backward-compatible status.json and human-readable report.md."""
+    """Atomically write backward-compatible status.json and honest human-readable report.md."""
     selected_rows: list[dict[str, Any]] = []
     for item in published_slots:
         sp = item.speed
         pr = item.probe
         av = item.availability
+        crep = check_client_spec_compatibility(item.node, item.display_name, profile_title=cfg.profile_title)
         selected_rows.append({
             "name": item.display_name,
             "slot_key": item.slot_key,
@@ -155,13 +235,12 @@ def write_status_and_report(
             "state": item.state.value,
             "home_verified": item.home_verified,
             "lte_verified": item.lte_verified,
-            # Repeat warm HTTPS HEAD distribution
             "https_head_med_ms": pr.keepalive_med_ms,
             "https_head_p95_ms": pr.keepalive_p95_ms,
             "https_head_max_ms": pr.keepalive_max_ms,
             "https_head_min_ms": pr.keepalive_min_ms,
+            "sla_latency_ms": pr.sla_latency_ms,
             "repeat_ttfb_med_ms": pr.repeat_ttfb_med_ms,
-            # Separated cold connection breakdown
             "connect_ms": pr.connect_ms,
             "tls_ms": pr.tls_ms,
             "ttfb_ms": pr.ttfb_ms,
@@ -181,21 +260,28 @@ def write_status_and_report(
             "history_uptime_pct": item.history_uptime_pct,
             "availability": av.to_dict(),
             "score": item.score.to_dict(),
+            "compatibility": crep,
             "source": item.node.source,
             "source_tier": item.node.source_tier,
+            "server_authorization": item.node.server_authorization,
         })
 
     status_payload: dict[str, Any] = {
-        "schema_version": 3,
+        "schema_version": 4,
         "updated_at_utc": metrics.finished_at_utc,
         "max_https_head_ms": cfg.quality.max_latency_ms,
+        "sla_rule": "strict_all_repeat_p50_p95_max_le_400ms",
+        "publish_mode": cfg.publish_mode,
+        "authorized_sources_only": cfg.authorized_sources_only,
         "used_fallback": metrics.fallback_preserved,
+        "rollback_performed": metrics.rollback_performed,
         "integrity_verified": metrics.integrity_verified,
         "integrity_manifest": "manifest.json",
         "checksums_file": f"{cfg.feeds_dir}/checksums.sha256",
         "limit": cfg.max_total_main_servers,
-        "total_parsed": metrics.total_fetched,
-        "stage1_working": metrics.working_count,
+        "total_parsed": metrics.valid_parsed,
+        "raw_entries_processed": metrics.raw_entries_processed,
+        "stage1_working": metrics.stage1_passed,
         "stage2_verified": metrics.working_count,
         "selected_count": metrics.published_count,
         "auto_server_name": cfg.auto_remark,
@@ -212,59 +298,83 @@ def write_status_and_report(
         f.write("\n")
     os.replace(tmp_s, status_path)
 
-    # Human-readable Markdown telemetry report
+    # Human-readable reconciled Markdown telemetry report
+    csum = metrics.compatibility_summary
     lines = [
         "# VPN Subscription Monitoring Report",
         "",
         f"- **Updated (UTC):** `{metrics.finished_at_utc}`",
-        f"- **Probe Node:** `{metrics.probe_id}` (`network_type={metrics.network_type}`)",
+        f"- **Probe Node:** `{metrics.probe_id}` (`network_type={metrics.network_type}`, `publish_mode={cfg.publish_mode}`)",
+        f"- **Strict Latency SLA:** `P50 <= {int(cfg.quality.max_latency_ms)} ms AND P95 <= {int(cfg.quality.max_latency_ms)} ms AND Max <= {int(cfg.quality.max_latency_ms)} ms`",
         f"- **Run Duration:** `{metrics.duration_sec}s`",
         f"- **Auto Leader:** `{metrics.auto_leader_name or 'none'}` (score: `{metrics.auto_leader_score}`, confidence: `{metrics.auto_leader_confidence}`)",
         f"- **Published Integrity:** `{'VERIFIED' if metrics.integrity_verified else 'UNVERIFIED'}` (`manifest.json`, `{cfg.feeds_dir}/checksums.sha256`)",
+        f"- **Compatibility Status:** syntax `{csum.get('syntax_valid_count', 0)}/{csum.get('published_total', 0)}`, Xray `run -test`: `{csum.get('xray_core_test_passed')}`, Happ static spec: `{csum.get('happ_static_spec')}`, INCY static spec: `{csum.get('incy_static_spec')}`, device runtime: `{csum.get('client_runtime_verified')}`",
         "",
-        "## Summary Metrics",
+        "## Reconciled Funnel Accounting",
         "",
-        "| Metric | Value |",
-        "|---|---|",
-        f"| Total fetched servers | {metrics.total_fetched} |",
-        f"| Duplicates removed | {metrics.duplicates_removed} |",
-        f"| Invalid / insecure rejected | {metrics.invalid_rejected} |",
-        f"| Checked (Stage 2) | {metrics.total_checked} |",
-        f"| Working (<= {int(cfg.quality.max_latency_ms)} ms) | {metrics.working_count} |",
-        f"| Over {int(cfg.quality.max_latency_ms)} ms (excluded) | {metrics.over_400ms_count} |",
-        f"| Published in main feed | {metrics.published_count} |",
-        f"| Mean / Median / P95 / Max repeat latency | {metrics.mean_latency_ms} / {metrics.median_latency_ms} / {metrics.p95_latency_ms} / {metrics.max_latency_ms} ms |",
-        f"| Availability (current run) | {metrics.availability_pct}% |",
-        f"| Geolocation verified / remark mismatches fixed | {metrics.geo_verified_count}/{metrics.published_count} verified, {metrics.geo_mismatch_count} mismatches corrected |",
-        f"| Private / authorized VPS servers | {metrics.private_servers_working}/{metrics.private_servers_checked} working |",
-        f"| Fallback preserved | {metrics.fallback_preserved} |",
+        "| Stage / Metric | Count | Accounting Equation / Notes |",
+        "|---|---:|---|",
+        f"| Raw entries processed | {metrics.raw_entries_processed} | `valid_parsed ({metrics.valid_parsed}) + rejected_configs ({metrics.invalid_rejected})` |",
+        f"| Rejected configs | {metrics.invalid_rejected} | Breakdown by single primary reason below |",
+        f"| Valid parsed configs | {metrics.valid_parsed} | `unique_servers ({metrics.unique_servers}) + duplicates_removed ({metrics.duplicates_removed})` |",
+        f"| Duplicates removed | {metrics.duplicates_removed} | Canonical server_id & endpoint deduplication |",
+        f"| Unique servers | {metrics.unique_servers} | `stage1_screened ({metrics.stage1_screened}) + seed_direct ({metrics.seed_direct_to_stage2}) + quarantine_skipped ({metrics.quarantine_skipped})` |",
+        f"| Stage 1 screened / passed | {metrics.stage1_screened} / {metrics.stage1_passed} | Fast HTTPS HEAD screening |",
+        f"| Stage 2 deep checked | {metrics.total_checked} | `working_sla ({metrics.working_count}) + over_400ms ({metrics.over_400ms_count}) + failed ({metrics.stage2_failed_count})` |",
+        f"| Working (strict P50/P95/Max <= {int(cfg.quality.max_latency_ms)} ms) | {metrics.working_count} | Availability: `{metrics.availability_pct}%` |",
+        f"| Over {int(cfg.quality.max_latency_ms)} ms SLA (excluded) | {metrics.over_400ms_count} | Excluded from Healthy, rating, and all feeds |",
+        f"| Stage 2 hard failures / decoys | {metrics.stage2_failed_count} | `{metrics.stage2_failure_reasons}` |",
+        f"| Published in `main` feed | {metrics.published_count} | No forced slot padding |",
+        f"| Working Repeat P50 / P95(SLA) / Max(SLA) | {metrics.median_latency_ms} / {metrics.p95_latency_ms} / {metrics.max_latency_ms} ms | Mean P50: `{metrics.mean_latency_ms} ms` |",
+        f"| Geolocation verified / remark mismatches fixed | {metrics.geo_verified_count}/{metrics.published_count} / {metrics.geo_mismatch_count} | Real tunnel exit GeoIP |",
+        f"| Server authorization provenance | `{metrics.authorization_distribution}` | Private checked/working: `{metrics.private_servers_working}/{metrics.private_servers_checked}` |",
+        f"| Fallback preserved / rollback performed | `{metrics.fallback_preserved}` / `{metrics.rollback_performed}` | Transactional staging + snapshot |",
         "",
-        "## Published Servers (Separated Cold vs Repeat Breakdown)",
-        "",
-        "| Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | 24h / 7d / 30d Uptime (Disc%) | Score (Conf) | Geo | State |",
-        "|---|---:|---|---:|---:|---:|---|---|",
     ]
+
+    if metrics.rejection_reasons:
+        lines.extend([
+            "### Parser Rejection Breakdown (1 config = 1 reason)",
+            "",
+            "| Primary Reason | Configs Rejected |",
+            "|---|---:|",
+        ])
+        for rname, rcnt in metrics.rejection_reasons.items():
+            lines.append(f"| `{rname}` | {rcnt} |")
+        lines.append("")
+
+    lines.extend([
+        "## Published Servers (Separated Cold vs Repeat Breakdown & Honest Observation Span)",
+        "",
+        "| Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | Observed Uptime (n, span) | 24h / 7d / 30d Uptime | Score (Conf) | Auth | State |",
+        "|---|---:|---|---:|---|---|---|---|---|",
+    ])
     for r in selected_rows:
         dl = f"{r['download_mbps']}" if r["download_mbps"] is not None else "n/a"
         ul = f"{r['upload_mbps']}" if r["upload_mbps"] is not None else "n/a"
         jit = f"{r['jitter_ms']}ms" if r["jitter_ms"] is not None else "n/a"
         av = r["availability"]
-        u24 = f"{av['uptime_24h_pct']}%" if av["uptime_24h_pct"] is not None else "n/a"
-        u7 = f"{av['uptime_7d_pct']}%" if av["uptime_7d_pct"] is not None else "n/a"
-        u30 = f"{av['uptime_30d_pct']}%" if av["uptime_30d_pct"] is not None else "n/a"
-        disc = f"{av['disconnect_rate_pct']}%"
+        obs_str = (
+            f"{av['observed_uptime_pct']}% (n={av['observed_samples']}, {_fmt_obs_span(av['observation_hours'])}, disc={av['disconnect_rate_pct']}%)"
+            if av["observed_uptime_pct"] is not None
+            else "n/a"
+        )
+        u24 = f"{av['uptime_24h_pct']}%" if av["uptime_24h_pct"] is not None else "n/a (<24h)"
+        u7 = f"{av['uptime_7d_pct']}%" if av["uptime_7d_pct"] is not None else "n/a (<7d)"
+        u30 = f"{av['uptime_30d_pct']}%" if av["uptime_30d_pct"] is not None else "n/a (<30d)"
         sc = r["score"]
         cap_tag = "*" if sc.get("score_capped") else ""
-        geo_tag = f"{r['country_iso']} ({'exit' if r['geo_verified'] else 'entry/est'}{', fixed' if r['geo_mismatch'] else ''})"
         safe_name = str(r["name"]).replace("|", "\\|")
         lines.append(
             f"| {safe_name} "
             f"| {r['https_head_med_ms']} / {r['https_head_p95_ms']} / {r['https_head_max_ms']} ({r['latency_category']}) "
             f"| {r['connect_ms']} / {r['tls_ms']} / {r['ttfb_ms']} / {r['total_https_ms']} "
             f"| {dl} / {ul} Mbps, {jit} "
-            f"| {u24} / {u7} / {u30} ({disc}) "
+            f"| {obs_str} "
+            f"| {u24} / {u7} / {u30} "
             f"| {sc['total_score']}{cap_tag} ({sc['confidence_level']} {sc['confidence_score']}%) "
-            f"| {geo_tag} | {r['state']} |"
+            f"| `{r['server_authorization']}` | {r['state']} |"
         )
 
     lines.extend([

@@ -37,33 +37,48 @@ def compute_score(
     probes_passed: int = 3,
     tcp_connect_ms: float | None = None,
     cold_total_ms: float | None = None,
+    p95_latency_ms: float | None = None,
+    max_latency_ms: float | None = None,
 ) -> ScoreBreakdown:
     """
     Compute composite 0..100 score strictly following Section 7 weights:
-      - Latency:   35%
-      - Stability: 30% (includes both current run & 7d disconnect frequency)
-      - Speed:     25%
-      - History:   10% (blended 24h / 7d / 30d availability windows when available)
+      - Latency:   35% (blended P50 50% + P95 35% + Max 15%; hard SLA failure if ANY > max_ms)
+      - Stability: 30% (current run + 7d disconnect frequency + jitter/stddev)
+      - Speed:     25% (missing download speed = 0.0, never free points)
+      - History:   10% (matured 24h / 7d / 30d windows; capped <= 50 when observation_hours < 24h)
 
-    Stage 2 strict integrity rules:
-      - Never awards unearned speed points when download_mbps is missing (speed_score=0.0)
-      - Caps total_score when required measurements (speed, jitter/stddev, or >=3 probes) are absent
-      - Computes explicit confidence_score (0..100) and confidence_level ('high' | 'medium' | 'low')
+    Stage 3 mathematical & SLA guarantees:
+      - Any repeat latency (P50, P95, or Max) > max_ms fails SLA -> latency_score=0, total_score=0, sla_passed=False
+      - Never awards 'high' confidence if observation_hours < 24.0 or required metrics are missing
+      - Reports exact `uncapped_score` and explicit `cap_reasons` for full auditability
     """
     missing_metrics: list[str] = []
+    cap_reasons: list[str] = []
 
-    # 1. Latency (35%): linear scale 0ms -> 100, max_ms (400ms) -> 0
-    if effective_latency_ms is None or effective_latency_ms > max_ms or effective_latency_ms < 0:
-        lat_score = 0.0
+    # 1. Latency (35%) with strict <= max_ms SLA across P50, P95, AND Max
+    all_lat_vals = [
+        float(v)
+        for v in (effective_latency_ms, p95_latency_ms, max_latency_ms)
+        if v is not None
+    ]
+    sla_passed = bool(all_lat_vals) and all(0.0 <= v <= max_ms for v in all_lat_vals)
+
+    if effective_latency_ms is None:
         missing_metrics.append("latency")
+    if not sla_passed:
+        lat_score = 0.0
     else:
-        lat_score = max(0.0, min(100.0, 100.0 * (1.0 - (effective_latency_ms / max_ms))))
+        med_v = float(effective_latency_ms)
+        p95_v = float(p95_latency_ms) if p95_latency_ms is not None else med_v
+        max_v = float(max_latency_ms) if max_latency_ms is not None else p95_v
+        blended_ms = (0.50 * med_v) + (0.35 * p95_v) + (0.15 * max_v)
+        lat_score = max(0.0, min(100.0, 100.0 * (1.0 - (blended_ms / max_ms))))
 
     # 2. Stability (30%): success rate (50%) + low jitter/stddev (30%) + zero disconnects/loss (20%)
     var_ms = jitter_ms if jitter_ms is not None else latency_stddev_ms
     if var_ms is None:
         missing_metrics.append("jitter_stddev")
-        jitter_part = 40.0  # Conservative fallback; never assume low jitter when unmeasured
+        jitter_part = 40.0
     else:
         jitter_part = max(0.0, min(100.0, 100.0 - (var_ms * 1.5)))
 
@@ -74,8 +89,7 @@ def compute_score(
     )
     stab_score = (0.50 * max(0.0, min(100.0, success_rate_pct))) + (0.30 * jitter_part) + (0.20 * reliability_part)
 
-    # 3. Speed (25%): realistic bounded 128KB TCP slow-start scale (10 Mbps DL / 5 Mbps UL -> 100);
-    # missing speedtest strictly receives 0.0 (never free points!).
+    # 3. Speed (25%): realistic bounded 128KB TCP slow-start scale (10 Mbps DL / 5 Mbps UL -> 100)
     if download_mbps is not None and upload_mbps is not None:
         dl_part = min(100.0, (download_mbps / 10.0) * 100.0)
         ul_part = min(100.0, (upload_mbps / 5.0) * 100.0)
@@ -87,25 +101,28 @@ def compute_score(
         missing_metrics.append("download_mbps")
         spd_score = 0.0
 
-    # 4. Availability history (10%): blend genuine 24h / 7d / 30d SQLite windows when provided
-    if availability is not None and (
-        availability.samples_24h > 0 or availability.samples_7d > 0 or availability.samples_30d > 0
-    ):
+    # 4. Availability history (10%): strictly honor real observation span
+    if availability is not None:
+        obs_h = float(availability.observation_hours or 0.0)
         w_sum = 0.0
         v_sum = 0.0
-        if availability.uptime_24h_pct is not None and availability.samples_24h > 0:
+        if availability.uptime_24h_pct is not None and obs_h >= 24.0:
             v_sum += 0.50 * availability.uptime_24h_pct
             w_sum += 0.50
-        if availability.uptime_7d_pct is not None and availability.samples_7d > 0:
+        if availability.uptime_7d_pct is not None and obs_h >= 168.0:
             v_sum += 0.30 * availability.uptime_7d_pct
             w_sum += 0.30
-        if availability.uptime_30d_pct is not None and availability.samples_30d > 0:
+        if availability.uptime_30d_pct is not None and obs_h >= 720.0:
             v_sum += 0.20 * availability.uptime_30d_pct
             w_sum += 0.20
-        hist_score = max(0.0, min(100.0, v_sum / w_sum)) if w_sum > 0 else 0.0
-        if availability.samples_24h < 3:
-            missing_metrics.append("history_24h_sparse")
-            hist_score = min(hist_score, 55.0)
+
+        if w_sum > 0:
+            hist_score = max(0.0, min(100.0, v_sum / w_sum))
+        else:
+            missing_metrics.append("observation_under_24h")
+            obs_u = availability.observed_uptime_pct if availability.observed_uptime_pct is not None else history_uptime_pct
+            maturity = min(1.0, max(0, availability.observed_samples) / 6.0)
+            hist_score = min(50.0, max(0.0, obs_u * 0.50 * (0.40 + 0.60 * maturity)))
     else:
         hist_score = max(0.0, min(100.0, history_uptime_pct))
 
@@ -114,34 +131,43 @@ def compute_score(
     if cold_total_ms is None and tcp_connect_ms is None:
         missing_metrics.append("cold_breakdown")
 
-    total = (
-        WEIGHT_LATENCY * lat_score
-        + WEIGHT_STABILITY * stab_score
-        + WEIGHT_SPEED * spd_score
-        + WEIGHT_HISTORY * hist_score
+    lat_r = round(lat_score, 2)
+    stab_r = round(stab_score, 2)
+    spd_r = round(spd_score, 2)
+    hist_r = round(hist_score, 2)
+    uncapped = round(
+        WEIGHT_LATENCY * lat_r
+        + WEIGHT_STABILITY * stab_r
+        + WEIGHT_SPEED * spd_r
+        + WEIGHT_HISTORY * hist_r,
+        2,
     )
+    total = uncapped
 
-    # Strict score caps: never assign a high rating when required measurements are absent!
+    # Strict caps: SLA breach -> 0.0; missing required measurements -> capped
     score_capped = False
-    if effective_latency_ms is None or effective_latency_ms > max_ms or effective_latency_ms < 0:
+    if not sla_passed:
         total = 0.0
         score_capped = True
+        cap_reasons.append(f"sla_violation_over_{int(max_ms)}ms")
     else:
         if download_mbps is None and total > 65.0:
             total = 65.0
             score_capped = True
+            cap_reasons.append("missing_download_mbps_cap_65")
         if (var_ms is None or probes_passed < 3) and total > 60.0:
             total = 60.0
             score_capped = True
+            cap_reasons.append("missing_stability_or_probes_cap_60")
 
-    # Rating confidence (0..100) reflecting completeness & multi-day history depth
+    # Rating confidence (0..100) — requires real >=24h observation span for 'high'
     conf = 0.0
     if probes_passed >= 5:
-        conf += 25.0
+        conf += 20.0
     elif probes_passed >= 3:
-        conf += 18.0
+        conf += 14.0
     elif probes_passed >= 2:
-        conf += 10.0
+        conf += 8.0
 
     if cold_total_ms is not None and tcp_connect_ms is not None:
         conf += 10.0
@@ -149,39 +175,44 @@ def compute_score(
         conf += 5.0
 
     if download_mbps is not None and upload_mbps is not None:
-        conf += 25.0
+        conf += 20.0
     elif download_mbps is not None:
-        conf += 18.0
+        conf += 14.0
 
     if var_ms is not None:
         conf += 10.0
 
+    has_24h_span = True
     if availability is not None:
-        conf += min(15.0, (availability.samples_24h / 6.0) * 15.0)
-        conf += min(10.0, (availability.samples_7d / 24.0) * 10.0)
-        conf += min(5.0, (availability.samples_30d / 72.0) * 5.0)
+        obs_h = float(availability.observation_hours or 0.0)
+        has_24h_span = obs_h >= 24.0 and availability.samples_24h >= 6
+        conf += min(15.0, (obs_h / 24.0) * 15.0) if availability.samples_24h > 0 else 0.0
+        conf += min(15.0, (obs_h / 168.0) * 15.0) if availability.samples_7d >= 6 else 0.0
+        conf += min(10.0, (obs_h / 720.0) * 10.0) if availability.samples_30d >= 24 else 0.0
     elif history_uptime_pct > 0:
         conf += 10.0
 
     conf = round(max(0.0, min(100.0, conf)), 1)
-    has_min_history = (availability is None) or (availability.samples_24h >= 3)
-    if conf >= 80.0 and download_mbps is not None and probes_passed >= 3 and has_min_history:
+    if sla_passed and conf >= 80.0 and download_mbps is not None and probes_passed >= 3 and has_24h_span:
         conf_level = "high"
-    elif conf >= 50.0:
+    elif sla_passed and conf >= 45.0:
         conf_level = "medium"
     else:
         conf_level = "low"
 
     return ScoreBreakdown(
-        latency_score=round(lat_score, 2),
-        stability_score=round(stab_score, 2),
-        speed_score=round(spd_score, 2),
-        history_score=round(hist_score, 2),
+        latency_score=lat_r,
+        stability_score=stab_r,
+        speed_score=spd_r,
+        history_score=hist_r,
         total_score=round(total, 2),
         confidence_score=conf,
         confidence_level=conf_level,
         missing_metrics=missing_metrics,
         score_capped=score_capped,
+        uncapped_score=uncapped,
+        cap_reasons=cap_reasons,
+        sla_passed=sla_passed,
     )
 
 
@@ -232,7 +263,6 @@ def organize_main_slots(
     candidates: list[QualifiedServer],
     country_slot_order: list[str] | None = None,
     max_total: int = 20,
-    min_resilience_slots: int = 5,
 ) -> list[QualifiedServer]:
     """
     Organize verified servers into the structured Section 1 layout:
@@ -242,28 +272,26 @@ def organize_main_slots(
       3. Russia slots (ONLY if actually verified RU exit!): 🇷🇺 Russia | VLESS and/or 🇷🇺 Russia | Hysteria2
       4. LTE reserve slots (ONLY from genuinely LTE-verified servers: lte_verified=True!):
          🇪🇺 LTE | Резерв #1..#3
-      5. Failover resilience floor: ONLY if < min_resilience_slots distinct country/protocol slots
-         were available, top up with additional distinct-IP verified servers (`#2`, `#3`, ...) so
-         the subscription and Auto failover never degrade to a single point of failure.
 
-    Never fabricates empty/non-existent slots; never emits duplicate server_ids, IPs, or labels.
+    Strict quality guarantees:
+      - NEVER pads or force-fills slots to reach an arbitrary count
+      - NEVER includes servers that violated the <= 400ms SLA
+      - NEVER emits duplicate server_ids, host/protocol pairs, or labels
     """
     order = country_slot_order or list(DEFAULT_COUNTRY_SLOTS)
     ranked = sorted(
-        [c for c in candidates if c.state in (QualityState.HEALTHY, QualityState.DEGRADED)],
+        [c for c in candidates if c.state in (QualityState.HEALTHY, QualityState.DEGRADED) and c.score.sla_passed],
         key=lambda c: (
             0 if c.state == QualityState.HEALTHY else 1,
             -c.score.total_score,
-            c.probe.effective_latency_ms or 9999.0,
+            c.probe.sla_latency_ms or 9999.0,
         ),
     )
 
     selected: list[QualifiedServer] = []
     used_ids: set[str] = set()
     used_host_protos: set[tuple[str, str]] = set()
-    used_hosts: set[str] = set()
     used_labels: set[str] = set()
-    slot_counts: dict[str, int] = {}
 
     def _add_slot(item: QualifiedServer, label: str, slot_key: str) -> bool:
         if len(selected) >= max_total:
@@ -277,10 +305,7 @@ def organize_main_slots(
         selected.append(item)
         used_ids.add(item.node.server_id)
         used_host_protos.add(hp_key)
-        used_hosts.add(host_key)
         used_labels.add(label)
-        base_slot = slot_key.split("#", 1)[0]
-        slot_counts[base_slot] = slot_counts.get(base_slot, 0) + 1
         return True
 
     def _pick_country_protocols(iso: str):
@@ -330,24 +355,5 @@ def organize_main_slots(
     lte_pool = [c for c in ranked if c.lte_verified and c.node.server_id not in used_ids]
     for idx, item in enumerate(lte_pool[:3], 1):
         _add_slot(item, f"🇪🇺 LTE | Резерв #{idx}", f"LTE:{idx}")
-
-    # 5. Failover resilience floor: if fewer than min_resilience_slots unique country/protocol slots exist,
-    # add distinct-IP verified backup nodes so Auto failover always has working redundancy.
-    target_floor = min(max_total, max(0, int(min_resilience_slots)))
-    if len(selected) < target_floor:
-        for item in ranked:
-            if len(selected) >= target_floor:
-                break
-            host_key = (item.node.resolved_ipv4 or item.node.host).lower()
-            if item.node.server_id in used_ids or host_key in used_hosts:
-                continue
-            iso = item.node.country_iso
-            suffix = protocol_display_suffix(item.node.protocol_type)
-            base_slot = f"{iso}:{suffix}"
-            n_num = slot_counts.get(base_slot, 0) + 1
-            flag = iso_to_flag(iso)
-            cname = country_name(iso)
-            label = f"{flag} {cname} | {suffix}" if n_num == 1 else f"{flag} {cname} | {suffix} #{n_num}"
-            _add_slot(item, label, f"{base_slot}#{n_num}")
 
     return selected

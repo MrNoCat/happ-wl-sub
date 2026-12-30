@@ -1,52 +1,52 @@
 {
   "schema_version": 2,
-  "run_id": "dbeaf27c4389",
-  "updated_at_utc": "2026-12-30T16:17:05Z",
-  "probe_id": "ru-home-pc",
+  "run_id": "fa0c6df42210",
+  "updated_at_utc": "2026-12-30T16:41:54Z",
+  "probe_id": "ru-ertelecom-home",
   "network_type": "home",
   "max_latency_ms": 400.0,
   "feed_counts": {
-    "main": 5,
-    "fast": 4,
-    "stable": 1,
+    "main": 1,
+    "fast": 0,
+    "stable": 0,
     "vless": 0,
     "hysteria2": 0,
     "lte": 0,
-    "auto": 5
+    "auto": 1
   },
   "file_count": 32,
   "files": {
     "feeds/auto.txt": {
-      "sha256": "aadb7b6b45619eb133be208c8682ba3603954805c7835d7cbe05dc0b066b6b31",
-      "size_bytes": 708
+      "sha256": "89dfe6aea4e95bb93b25a4de9d5a77c77fb07c222bacf69c2fcb35a1d0a82a18",
+      "size_bytes": 707
     },
     "feeds/auto_b64.txt": {
-      "sha256": "bf5d4f20f72d0e7bc17179c4de243d9223031aa092ac6b29a607b7f241731b1d",
-      "size_bytes": 345
+      "sha256": "1a272098cf116715d77faea26820805f9c912877ae307b39037f5a42114a3178",
+      "size_bytes": 341
     },
     "feeds/auto_legacy.json": {
-      "sha256": "0e228c04b49cc321e4009b2fbbd4160d3b2c6960248be2ed24826fcf129bbe6c",
-      "size_bytes": 5666
+      "sha256": "204a0f10377ccdf1ae6fb61965452458d7221b6ef92e7a19f60eac2bf4a5cd11",
+      "size_bytes": 3594
     },
     "feeds/auto_x26.json": {
-      "sha256": "44566e72a3d878fedf603852a97ab99348429bb01fa54a3a1748845b1038083e",
-      "size_bytes": 5271
+      "sha256": "4f730d46079ba39acfb45606248cabd84581ebadc4aab914c84aea45e0162561",
+      "size_bytes": 3515
     },
     "feeds/fast.txt": {
-      "sha256": "981847746b2e4f240d1fd760ea40edfce9cbbe9e1a83267208ee139e4ae7ab5a",
-      "size_bytes": 1439
+      "sha256": "cd600da32b593b6d1ba641ed83eaeab811acfaab66aae00c78878efdce9409cc",
+      "size_bytes": 451
     },
     "feeds/fast_b64.txt": {
-      "sha256": "526fb0e740b0896a3e08fd6f4fca30ecc66edab8599d5f40fa98070f552b1bbf",
-      "size_bytes": 1317
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "size_bytes": 1
     },
     "feeds/fast_legacy.json": {
-      "sha256": "9d815e1fd7322ffe0b5dc04e6971b6d5766c31d802b954f1838d4453469d0050",
-      "size_bytes": 16780
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "size_bytes": 3
     },
     "feeds/fast_x26.json": {
-      "sha256": "94402287ad5630b302d169330e735c58b55c5f1b6b98187cb3db1cf166ec03c3",
-      "size_bytes": 16148
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "size_bytes": 3
     },
     "feeds/hysteria2.txt": {
       "sha256": "c7d397708c2f2ee6c1ccf2d02e84626d10dc58548cfb63826596cdcc61becac7",
@@ -81,36 +81,36 @@
       "size_bytes": 3
     },
     "feeds/main.txt": {
-      "sha256": "6093c401cc2ebfd666640adc6dd6eaf87b69679a90a821e0de200b69aec905ba",
-      "size_bytes": 1632
-    },
-    "feeds/main_b64.txt": {
-      "sha256": "d0df5f977dcfb9edbeb3f75d083c7a9746d9f1f76d8fe818a1ef4a69cf684db0",
-      "size_bytes": 1565
-    },
-    "feeds/main_legacy.json": {
-      "sha256": "c7ce146592024dfdc3440a35831d78d1fe800a0bd7ca6e189beb1de9747ca9c1",
-      "size_bytes": 20245
-    },
-    "feeds/main_x26.json": {
-      "sha256": "6bbce13b89c068bb69841b09e5094eaa129144d78f24b381215fbde97170bdf2",
-      "size_bytes": 19455
-    },
-    "feeds/stable.txt": {
-      "sha256": "2c85b4b3cb26c46d2a51c23ea988702e68c65468ecfed2061656636c7316c9e6",
+      "sha256": "5a6f1b61929fbddcbd92aac9d8c74ca60e1bf9b06cb9983f17efdcff51b41117",
       "size_bytes": 893
     },
+    "feeds/main_b64.txt": {
+      "sha256": "da8b13d78e4f4fb3419d632c91d47978ee2abec90e16d66f4c0fdb48e5d78057",
+      "size_bytes": 577
+    },
+    "feeds/main_legacy.json": {
+      "sha256": "59ff1c21fb71adbc76fd2a3d61d249a60adb35a80e55596b85195377fe8ab0e2",
+      "size_bytes": 6616
+    },
+    "feeds/main_x26.json": {
+      "sha256": "b22beb03fc9e9785c6924e9ac04cebae6e613632face12710b0a3590a7218afa",
+      "size_bytes": 6458
+    },
+    "feeds/stable.txt": {
+      "sha256": "aae4df4e23c54f932257dd801a598ad8574e51f7dae978ba3e84004b009a3cc3",
+      "size_bytes": 453
+    },
     "feeds/stable_b64.txt": {
-      "sha256": "c6063fb90c9f4165c35d80657331bfb8f3004796dee03323839bc63fd28a820e",
-      "size_bytes": 589
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "size_bytes": 1
     },
     "feeds/stable_legacy.json": {
-      "sha256": "586d200b911e9bc0b92599ef4d5651a85621db096d31ec8e9eb2ec5b826e065f",
-      "size_bytes": 6384
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "size_bytes": 3
     },
     "feeds/stable_x26.json": {
-      "sha256": "d80c8168648eb930e957baf6e6fc5bcf6329441e4594a7f6d32c27e229b6a556",
-      "size_bytes": 6226
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "size_bytes": 3
     },
     "feeds/vless.txt": {
       "sha256": "1fc18c9d3f1ffb71b4f7f00def646f292dd03969fa95967cfa54ce741fa8658c",
@@ -129,20 +129,20 @@
       "size_bytes": 3
     },
     "sub.txt": {
-      "sha256": "6093c401cc2ebfd666640adc6dd6eaf87b69679a90a821e0de200b69aec905ba",
-      "size_bytes": 1632
+      "sha256": "5a6f1b61929fbddcbd92aac9d8c74ca60e1bf9b06cb9983f17efdcff51b41117",
+      "size_bytes": 893
     },
     "sub_auto.json": {
-      "sha256": "c7ce146592024dfdc3440a35831d78d1fe800a0bd7ca6e189beb1de9747ca9c1",
-      "size_bytes": 20245
+      "sha256": "59ff1c21fb71adbc76fd2a3d61d249a60adb35a80e55596b85195377fe8ab0e2",
+      "size_bytes": 6616
     },
     "sub_auto_x26.json": {
-      "sha256": "6bbce13b89c068bb69841b09e5094eaa129144d78f24b381215fbde97170bdf2",
-      "size_bytes": 19455
+      "sha256": "b22beb03fc9e9785c6924e9ac04cebae6e613632face12710b0a3590a7218afa",
+      "size_bytes": 6458
     },
     "sub_base64.txt": {
-      "sha256": "d0df5f977dcfb9edbeb3f75d083c7a9746d9f1f76d8fe818a1ef4a69cf684db0",
-      "size_bytes": 1565
+      "sha256": "da8b13d78e4f4fb3419d632c91d47978ee2abec90e16d66f4c0fdb48e5d78057",
+      "size_bytes": 577
     }
   }
 }

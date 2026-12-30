@@ -60,6 +60,9 @@ class AppConfig:
     pinned_xray_version: str = "v26.12.22"
     sources_file: str = "sources.txt"
     private_sources_file: str = "config/private_sources.local.json"
+    private_feeds_dir: str = "private_feeds"
+    publish_mode: str = "public_repo"          # public_repo | private_endpoint
+    authorized_sources_only: bool = False      # True = ignore community lists, use only private/provider-authorized
     state_db_path: str = "state.db"
     feeds_dir: str = "feeds"
     check_url: str = "https://www.gstatic.com/generate_204"
@@ -102,4 +105,8 @@ class AppConfig:
                 cfg.quality.max_latency_ms = float(os.environ["VPN_SUB_MAX_MS"])
             except ValueError:
                 pass
+        if os.environ.get("VPN_SUB_PUBLISH_MODE") in ("public_repo", "private_endpoint"):
+            cfg.publish_mode = os.environ["VPN_SUB_PUBLISH_MODE"]
+        if os.environ.get("VPN_SUB_AUTHORIZED_ONLY", "").lower() in ("1", "true", "yes"):
+            cfg.authorized_sources_only = True
         return cfg

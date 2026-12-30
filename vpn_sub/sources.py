@@ -18,9 +18,10 @@ from typing import Any
 
 from .config import AppConfig
 from .models import ServerNode
-from .parsers import deduplicate_nodes, parse_proxy_uri
+from .parsers import deduplicate_nodes, parse_proxy_uri_with_reason
 from .security import (
     DomainRateLimiter,
+    PinnedSafeHTTPSHandler,
     SafeRedirectHandler,
     build_strict_tls_context,
     mask_secrets,
@@ -122,11 +123,12 @@ class SourceFetcher:
         self.tls_ctx = build_strict_tls_context()
         handlers: list[Any] = [
             SafeRedirectHandler(),
-            urllib.request.HTTPSHandler(context=self.tls_ctx),
+            PinnedSafeHTTPSHandler(context=self.tls_ctx),
         ]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
         self.opener = urllib.request.build_opener(*handlers)
+        self.last_collect_stats: dict[str, Any] = {}
 
     def fetch_url(self, url: str, timeout: int = 15, force_refresh: bool = False) -> tuple[str | None, str]:
         ok_url, reason = validate_source_url(url)
@@ -202,36 +204,57 @@ class SourceFetcher:
         sources_path = os.path.join(repo_dir, self.cfg.sources_file) if not os.path.isabs(self.cfg.sources_file) else self.cfg.sources_file
         priv_path = os.path.join(repo_dir, self.cfg.private_sources_file) if not os.path.isabs(self.cfg.private_sources_file) else self.cfg.private_sources_file
 
-        specs: list[tuple[str, str]] = load_public_source_specs(sources_path)
+        specs: list[tuple[str, str]] = []
+        if not self.cfg.authorized_sources_only:
+            specs.extend(load_public_source_specs(sources_path))
         priv_urls, priv_direct = load_private_sources(priv_path)
         for u in priv_urls:
             specs.append(("private", u))
 
         raw_nodes: list[ServerNode] = []
         source_stats: dict[str, int] = {}
+        rejection_reasons: dict[str, int] = {}
+        raw_entries_processed = 0
         invalid_rejected = 0
+
+        def _parse_and_count(line: str, src: str, tier: str) -> ServerNode | None:
+            nonlocal raw_entries_processed, invalid_rejected
+            s = (line or "").strip()
+            if not s or s.startswith("#"):
+                return None
+            raw_entries_processed += 1
+            node, reason = parse_proxy_uri_with_reason(
+                s,
+                source=src,
+                source_tier=tier,
+                allow_cloudflare=self.cfg.allow_public_cloudflare_ips,
+            )
+            if node is not None:
+                return node
+            invalid_rejected += 1
+            rejection_reasons[reason] = rejection_reasons.get(reason, 0) + 1
+            return None
 
         # 1. Authorized private direct URIs (highest priority)
         priv_added = 0
         for line in priv_direct:
-            n = parse_proxy_uri(line, source="private:direct", source_tier="private", allow_cloudflare=self.cfg.allow_public_cloudflare_ips)
+            n = _parse_and_count(line, "private:direct", "private")
             if n:
                 raw_nodes.append(n)
                 priv_added += 1
-            elif line.strip() and not line.strip().startswith("#"):
-                invalid_rejected += 1
         if priv_direct:
             source_stats["private:direct"] = priv_added
 
-        # 2. Previous-live seed URIs (re-verified fresh every cycle)
+        # 2. Previous-live seed URIs (re-verified fresh every cycle; skipped when authorized_sources_only=True)
         seed_added = 0
-        for line in (seed_uris or []):
-            n = parse_proxy_uri(line, source="previous-live", source_tier="public", allow_cloudflare=self.cfg.allow_public_cloudflare_ips)
-            if n:
-                raw_nodes.append(n)
-                seed_added += 1
-        if seed_added:
-            source_stats["previous-live"] = seed_added
+        if not self.cfg.authorized_sources_only:
+            for line in (seed_uris or []):
+                n = _parse_and_count(line, "previous-live", "public")
+                if n:
+                    raw_nodes.append(n)
+                    seed_added += 1
+            if seed_added:
+                source_stats["previous-live"] = seed_added
 
         # 3. Fetch remote HTTPS sources in bounded parallel pool
         def _fetch_one(spec: tuple[str, str]) -> tuple[str, str, str | None, str]:
@@ -254,21 +277,19 @@ class SourceFetcher:
                     for line in lines:
                         if added >= self.cfg.per_source_cap:
                             break
-                        s = line.strip()
-                        if not s or s.startswith("#"):
-                            continue
-                        n = parse_proxy_uri(
-                            s,
-                            source=short,
-                            source_tier=tier,
-                            allow_cloudflare=self.cfg.allow_public_cloudflare_ips,
-                        )
+                        n = _parse_and_count(line, short, tier)
                         if n:
                             raw_nodes.append(n)
                             added += 1
-                        else:
-                            invalid_rejected += 1
                     source_stats[short] = added
 
         unique_nodes, duplicates_removed = deduplicate_nodes(raw_nodes)
+        self.last_collect_stats = {
+            "raw_entries_processed": raw_entries_processed,
+            "valid_parsed": len(raw_nodes),
+            "rejected_configs": invalid_rejected,
+            "rejection_reasons": dict(sorted(rejection_reasons.items())),
+            "duplicates_removed": duplicates_removed,
+            "unique_servers": len(unique_nodes),
+        }
         return unique_nodes, source_stats, duplicates_removed, invalid_rejected

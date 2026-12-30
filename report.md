@@ -1,46 +1,58 @@
 # VPN Subscription Monitoring Report
 
-- **Updated (UTC):** `2026-12-30T16:17:05Z`
-- **Probe Node:** `ru-home-pc` (`network_type=home`)
-- **Run Duration:** `250.8s`
-- **Auto Leader:** `🇩🇪 Germany | Shadowsocks` (score: `80.24`, confidence: `medium`)
+- **Updated (UTC):** `2026-12-30T16:41:54Z`
+- **Probe Node:** `ru-ertelecom-home` (`network_type=home`, `publish_mode=public_repo`)
+- **Strict Latency SLA:** `P50 <= 400 ms AND P95 <= 400 ms AND Max <= 400 ms`
+- **Run Duration:** `278.8s`
+- **Auto Leader:** `🇩🇪 Germany | Shadowsocks` (score: `62.26`, confidence: `medium`)
 - **Published Integrity:** `VERIFIED` (`manifest.json`, `feeds/checksums.sha256`)
+- **Compatibility Status:** syntax `1/1`, Xray `run -test`: `True`, Happ static spec: `{'pass': 0, 'warn': 1, 'fail': 0}`, INCY static spec: `{'pass': 0, 'warn': 1, 'fail': 0}`, device runtime: `unverified_on_device`
 
-## Summary Metrics
+## Reconciled Funnel Accounting
 
-| Metric | Value |
-|---|---|
-| Total fetched servers | 1561 |
-| Duplicates removed | 389 |
-| Invalid / insecure rejected | 1531 |
-| Checked (Stage 2) | 16 |
-| Working (<= 400 ms) | 12 |
-| Over 400 ms (excluded) | 0 |
-| Published in main feed | 5 |
-| Mean / Median / P95 / Max repeat latency | 178.2 / 185.9 / 282.2 / 361.4 ms |
-| Availability (current run) | 75.0% |
-| Geolocation verified / remark mismatches fixed | 5/5 verified, 0 mismatches corrected |
-| Private / authorized VPS servers | 0/0 working |
-| Fallback preserved | False |
+| Stage / Metric | Count | Accounting Equation / Notes |
+|---|---:|---|
+| Raw entries processed | 2967 | `valid_parsed (1509) + rejected_configs (1458)` |
+| Rejected configs | 1458 | Breakdown by single primary reason below |
+| Valid parsed configs | 1509 | `unique_servers (1124) + duplicates_removed (385)` |
+| Duplicates removed | 385 | Canonical server_id & endpoint deduplication |
+| Unique servers | 1124 | `stage1_screened (1117) + seed_direct (5) + quarantine_skipped (2)` |
+| Stage 1 screened / passed | 1117 / 16 | Fast HTTPS HEAD screening |
+| Stage 2 deep checked | 21 | `working_sla (11) + over_400ms (6) + failed (4)` |
+| Working (strict P50/P95/Max <= 400 ms) | 11 | Availability: `52.38%` |
+| Over 400 ms SLA (excluded) | 6 | Excluded from Healthy, rating, and all feeds |
+| Stage 2 hard failures / decoys | 4 | `{'decoy_gstatic_only': 1, 'timeout': 3}` |
+| Published in `main` feed | 1 | No forced slot padding |
+| Working Repeat P50 / P95(SLA) / Max(SLA) | 97.2 / 319.8 / 333.7 ms | Mean P50: `112.9 ms` |
+| Geolocation verified / remark mismatches fixed | 1/1 / 0 | Real tunnel exit GeoIP |
+| Server authorization provenance | `{'community_unverified_owner': 1}` | Private checked/working: `0/0` |
+| Fallback preserved / rollback performed | `False` / `False` | Transactional staging + snapshot |
 
-## Published Servers (Separated Cold vs Repeat Breakdown)
+### Parser Rejection Breakdown (1 config = 1 reason)
 
-| Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | 24h / 7d / 30d Uptime (Disc%) | Score (Conf) | Geo | State |
-|---|---:|---|---:|---:|---:|---|---|
-| 🇩🇪 Germany \| Shadowsocks | 74.1 / 223.9 / 260.8 (excellent) | 77.3 / 333.0 / 307.7 / 651.0 | 9.03 / n/a Mbps, 55.33ms | 100.0% / 100.0% / 100.0% (0.0%) | 80.24 (medium 72.0%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #2 | 76.8 / 95.0 / 95.7 (excellent) | 74.7 / 206.6 / 108.1 / 325.7 | 0.74 / n/a Mbps, 10.22ms | 100.0% / 100.0% / 100.0% (0.0%) | 68.47 (medium 72.0%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #3 | 199.3 / 283.3 / 295.2 (good) | 68.2 / 507.6 / 79.8 / 597.8 | 8.89 / n/a Mbps, 189.67ms | 100.0% / 100.0% / 100.0% (0.0%) | 67.45 (medium 74.9%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #4 | 137.8 / 247.2 / 261.7 (good) | 126.7 / 335.6 / 110.4 / 457.0 | 4.81 / n/a Mbps, 46.32ms | 100.0% / 100.0% / 100.0% (0.0%) | 66.91 (medium 74.9%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #5 | 214.3 / 396.9 / 409.2 (acceptable) | 83.8 / 1468.3 / 265.5 / 1744.6 | 7.56 / n/a Mbps, 192.12ms | 100.0% / 100.0% / 100.0% (0.0%) | 63.31 (medium 74.9%) | DE (exit) | Healthy |
+| Primary Reason | Configs Rejected |
+|---|---:|
+| `allow_insecure_tls` | 16 |
+| `cloudflare_or_trap_blocked` | 444 |
+| `invalid_reality_params` | 22 |
+| `malformed_uri_or_params` | 195 |
+| `unsupported_scheme` | 770 |
+| `weak_or_unsupported_ss` | 11 |
+
+## Published Servers (Separated Cold vs Repeat Breakdown & Honest Observation Span)
+
+| Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | Observed Uptime (n, span) | 24h / 7d / 30d Uptime | Score (Conf) | Auth | State |
+|---|---:|---|---:|---|---|---|---|---|
+| 🇩🇪 Germany \| Shadowsocks | 85.9 / 178.9 / 201.1 (acceptable) | 69.0 / 1633.1 / 166.8 / 1800.7 | 7.54 / n/a Mbps, 64.33ms | 40.0% (n=5, 46m, disc=0.0%) | n/a (<24h) / n/a (<7d) / n/a (<30d) | 62.26 (medium 54.5%) | `community_unverified_owner` | Healthy |
 
 ## Feeds Published
 
 | Feed | Servers | URI | Base64 | Xray 26+ JSON | Legacy JSON |
 |---|---:|---|---|---|---|
-| `main` | 5 | `feeds/main.txt` | `feeds/main_b64.txt` | `feeds/main_x26.json` | `feeds/main_legacy.json` |
-| `fast` | 4 | `feeds/fast.txt` | `feeds/fast_b64.txt` | `feeds/fast_x26.json` | `feeds/fast_legacy.json` |
-| `stable` | 1 | `feeds/stable.txt` | `feeds/stable_b64.txt` | `feeds/stable_x26.json` | `feeds/stable_legacy.json` |
+| `main` | 1 | `feeds/main.txt` | `feeds/main_b64.txt` | `feeds/main_x26.json` | `feeds/main_legacy.json` |
+| `fast` | 0 | `feeds/fast.txt` | `feeds/fast_b64.txt` | `feeds/fast_x26.json` | `feeds/fast_legacy.json` |
+| `stable` | 0 | `feeds/stable.txt` | `feeds/stable_b64.txt` | `feeds/stable_x26.json` | `feeds/stable_legacy.json` |
 | `vless` | 0 | `feeds/vless.txt` | `feeds/vless_b64.txt` | `feeds/vless_x26.json` | `feeds/vless_legacy.json` |
 | `hysteria2` | 0 | `feeds/hysteria2.txt` | `feeds/hysteria2_b64.txt` | `feeds/hysteria2_x26.json` | `feeds/hysteria2_legacy.json` |
 | `lte` | 0 | `feeds/lte.txt` | `feeds/lte_b64.txt` | `feeds/lte_x26.json` | `feeds/lte_legacy.json` |
-| `auto` | 5 | `feeds/auto.txt` | `feeds/auto_b64.txt` | `feeds/auto_x26.json` | `feeds/auto_legacy.json` |
+| `auto` | 1 | `feeds/auto.txt` | `feeds/auto_b64.txt` | `feeds/auto_x26.json` | `feeds/auto_legacy.json` |

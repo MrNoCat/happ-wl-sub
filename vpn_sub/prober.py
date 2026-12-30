@@ -29,11 +29,13 @@ import zipfile
 from typing import Any
 
 from .config import AppConfig
-from .models import NetworkType, ProbeResult, ServerNode
+from .models import NetworkType, ProbeResult, ServerNode, probe_passes_sla
 from .parsers import build_xray_outbound
 from .proc_manager import IS_WINDOWS, ManagedXrayProcess, SUBPROCESS_FLAGS
 from .security import (
-    SSRF_BLOCK_CIDRS,
+    SSRF_BLOCK_DOMAINS,
+    SafeRedirectHandler,
+    XRAY_SSRF_BLOCK_CIDRS,
     build_strict_tls_context,
     mask_secrets,
     resolve_safe_ipv4,
@@ -426,6 +428,7 @@ def detect_exit_country(proxy_port: int, timeout: float = 2.0) -> tuple[str, boo
     ctx = build_strict_tls_context()
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy_port}"}),
+        SafeRedirectHandler(),
         urllib.request.HTTPSHandler(context=ctx),
     )
     endpoints = [
@@ -522,11 +525,12 @@ def build_bench_xray_config(
     flat_schema: bool = True,
     bind_interface: str | None = None,
 ) -> dict[str, Any]:
-    """Build multi-port Xray benchmark config with mandatory SSRF blackhole protection."""
+    """Build multi-port Xray benchmark config with mandatory IPv4 + IPv6 + internal-domain SSRF blackhole protection."""
     inbounds: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"tag": "block", "protocol": "blackhole"}]
     rules: list[dict[str, Any]] = [
-        {"type": "field", "ip": list(SSRF_BLOCK_CIDRS), "outboundTag": "block"},
+        {"type": "field", "ip": list(XRAY_SSRF_BLOCK_CIDRS), "outboundTag": "block"},
+        {"type": "field", "domain": list(SSRF_BLOCK_DOMAINS), "outboundTag": "block"},
     ]
     for idx, node in enumerate(nodes):
         in_tag = f"in_{idx}"
@@ -715,7 +719,7 @@ class XrayProber:
                     cold_max_ms=self.cfg.quality.cold_max_ms,
                     direct_tcp_ms=tcp_rtt,
                 )
-                if pr.success and pr.effective_latency_ms is not None and pr.effective_latency_ms <= self.cfg.quality.max_latency_ms:
+                if probe_passes_sla(pr, max_ms=self.cfg.quality.max_latency_ms):
                     real_ok = False
                     if detect_exit:
                         ex_cc, geo_ok = detect_exit_country(port, timeout=2.0)

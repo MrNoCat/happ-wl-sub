@@ -16,7 +16,7 @@ import uuid
 
 from .config import AppConfig
 from .metrics import compute_run_metrics, write_status_and_report
-from .models import NetworkType, QualifiedServer, QualityState, ServerNode, SpeedResult
+from .models import NetworkType, QualifiedServer, QualityState, ServerNode, SpeedResult, probe_passes_sla
 from .parsers import infer_country_iso
 from .probe_agent import export_probe_report, ingest_probe_report
 from .prober import (
@@ -26,10 +26,12 @@ from .prober import (
     ensure_xray_binary,
 )
 from .proc_manager import ManagedXrayProcess
-from .publisher import publish_all_feeds, verify_published_integrity, write_integrity_manifest
+from .publisher import publish_all_feeds, verify_published_integrity
 from .scoring import compute_score, organize_main_slots, select_auto_leader
 from .security import (
     BLOCKED_ENTRY_ASNS,
+    SSRF_BLOCK_DOMAINS,
+    XRAY_SSRF_BLOCK_CIDRS,
     audit_public_files_for_leaks,
     extract_private_secrets,
     mask_secrets,
@@ -44,12 +46,22 @@ def _build_interface_proxy_config(bind_interface: str, port: int = 23997) -> dic
     return {
         "log": {"loglevel": "none"},
         "inbounds": [{"tag": "dl_in", "listen": "127.0.0.1", "port": port, "protocol": "http"}],
-        "outbounds": [{
-            "tag": "dl_out",
-            "protocol": "freedom",
-            "streamSettings": {"sockopt": {"interface": bind_interface}},
-        }],
-        "routing": {"rules": [{"type": "field", "inboundTag": ["dl_in"], "outboundTag": "dl_out"}]},
+        "outbounds": [
+            {"tag": "block", "protocol": "blackhole"},
+            {
+                "tag": "dl_out",
+                "protocol": "freedom",
+                "streamSettings": {"sockopt": {"interface": bind_interface}},
+            },
+        ],
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [
+                {"type": "field", "ip": list(XRAY_SSRF_BLOCK_CIDRS), "outboundTag": "block"},
+                {"type": "field", "domain": list(SSRF_BLOCK_DOMAINS), "outboundTag": "block"},
+                {"type": "field", "inboundTag": ["dl_in"], "outboundTag": "dl_out"},
+            ],
+        },
     }
 
 
@@ -117,18 +129,21 @@ def run_cycle(
             f"probe={cfg.probe_id} net={cfg.network_type} iface={cfg.bind_interface or 'default'}"
         )
 
-        # 1. Fetch & parse authorized sources (public + private/VPS + previous-live seeds)
-        seed_uris = _load_previous_seed_uris(repo_dir)
+        # 1. Fetch & parse sources with strictly reconciled funnel accounting
+        seed_uris = [] if cfg.authorized_sources_only else _load_previous_seed_uris(repo_dir)
         fetcher = SourceFetcher(cfg, db=db, proxy_url=proxy_url)
         unique_nodes, source_stats, dup_removed, invalid_rejected = fetcher.collect_all(
             repo_dir=repo_dir,
             seed_uris=seed_uris,
             force_refresh=force_source_refresh,
         )
-        total_fetched = len(unique_nodes) + dup_removed
+        cstats = getattr(fetcher, "last_collect_stats", None) or {}
+        valid_parsed = int(cstats.get("valid_parsed", len(unique_nodes) + dup_removed))
+        raw_entries_processed = int(cstats.get("raw_entries_processed", valid_parsed + invalid_rejected))
+        rejection_reasons = dict(cstats.get("rejection_reasons", {}))
         _log(
-            f"[SOURCES] unique={len(unique_nodes)} fetched={total_fetched} "
-            f"dups_removed={dup_removed} invalid_rejected={invalid_rejected}"
+            f"[SOURCES] raw={raw_entries_processed} valid={valid_parsed} rejected={invalid_rejected} "
+            f"dups_removed={dup_removed} unique={len(unique_nodes)}"
         )
 
         # Persist discovered servers into SQLite and skip actively quarantined servers
@@ -234,8 +249,7 @@ def run_cycle(
             node.country_iso = resolved_iso
             db.upsert_server(node)
 
-            eff_ms = pr.effective_latency_ms
-            if not pr.success or eff_ms is None or eff_ms > cfg.quality.max_latency_ms:
+            if not probe_passes_sla(pr, max_ms=cfg.quality.max_latency_ms):
                 continue
             if node.source_tier == "private":
                 private_working += 1
@@ -244,12 +258,12 @@ def run_cycle(
 
             avail = db.get_availability_windows(pr.server_id, max_ms=cfg.quality.max_latency_ms)
             uptime_pct = (
-                avail.uptime_24h_pct
-                if avail.uptime_24h_pct is not None
+                avail.observed_uptime_pct
+                if avail.observed_uptime_pct is not None
                 else db.get_rolling_uptime_pct(pr.server_id, max_ms=cfg.quality.max_latency_ms)
             )
             score = compute_score(
-                effective_latency_ms=eff_ms,
+                effective_latency_ms=pr.effective_latency_ms,
                 success_rate_pct=pr.success_rate_pct,
                 latency_stddev_ms=pr.latency_stddev_ms,
                 disconnect_count=pr.disconnect_count,
@@ -263,7 +277,11 @@ def run_cycle(
                 probes_passed=pr.probes_passed,
                 tcp_connect_ms=pr.connect_ms,
                 cold_total_ms=pr.total_https_ms,
+                p95_latency_ms=pr.keepalive_p95_ms,
+                max_latency_ms=pr.keepalive_max_ms,
             )
+            if not score.sla_passed:
+                continue
             row = db.get_server_row(pr.server_id) or {}
             is_home_v = bool(row.get("home_verified", 0))
             is_lte_v = bool(row.get("lte_verified", 0)) or (pr.server_id in lte_verified_ids)
@@ -281,9 +299,17 @@ def run_cycle(
                 )
             )
 
-        # 5. Organize Section-1 structured country/protocol slots & select Auto leader with anti-flap
+        # 5. Organize Section-1 structured slots (NO forced slot padding!) & select Auto leader
+        finished_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        priv_path = cfg.private_sources_file if os.path.isabs(cfg.private_sources_file) else os.path.join(repo_dir, cfg.private_sources_file)
+        private_secrets = extract_private_secrets(priv_path)
+
+        # If publish_mode == "public_repo", isolate private servers into gitignored private_feeds/ ONLY
+        public_qualified = [q for q in qualified if cfg.publish_mode != "public_repo" or q.node.source_tier != "private"]
+        private_qualified = [q for q in qualified if q.node.source_tier == "private"]
+
         main_slots = organize_main_slots(
-            qualified,
+            public_qualified,
             country_slot_order=cfg.country_slot_order,
             max_total=cfg.max_total_main_servers,
         )
@@ -296,17 +322,41 @@ def run_cycle(
         if leader:
             db.set_meta("current_auto_leader_id", leader.node.server_id)
 
-        # 6. Strict verification gate & atomic multi-feed publication
+        # 6. Transactional verification, staging, integrity check, & rollback-capable publication
         pub_ok, feed_counts, warnings, fallback_preserved = publish_all_feeds(
             repo_dir=repo_dir,
             cfg=cfg,
             main_slots=main_slots,
-            all_qualified=qualified,
+            all_qualified=public_qualified,
             leader=leader,
             xray_exe=xray_exe,
             flat_xray_binary=flat_schema,
             preserve_on_empty=preserve_on_empty,
+            run_id=run_id,
+            updated_at_utc=finished_iso,
+            private_secrets=private_secrets,
+            allow_private_nodes=(cfg.publish_mode != "public_repo"),
         )
+        rollback_performed = any(w.startswith("publish_commit_failed_rolled_back:") for w in warnings)
+
+        # Publish private-inclusive bundle ONLY to gitignored private_feeds/ when private servers exist
+        if cfg.publish_mode == "public_repo" and private_qualified:
+            priv_out = cfg.private_feeds_dir if os.path.isabs(cfg.private_feeds_dir) else os.path.join(repo_dir, cfg.private_feeds_dir)
+            priv_slots = organize_main_slots(qualified, country_slot_order=cfg.country_slot_order, max_total=cfg.max_total_main_servers)
+            priv_leader = select_auto_leader(priv_slots, previous_leader_id=prev_leader_id, flap_margin=cfg.quality.auto_flap_margin)
+            publish_all_feeds(
+                repo_dir=priv_out,
+                cfg=cfg,
+                main_slots=priv_slots,
+                all_qualified=qualified,
+                leader=priv_leader,
+                xray_exe=xray_exe,
+                flat_xray_binary=flat_schema,
+                preserve_on_empty=True,
+                run_id=run_id,
+                updated_at_utc=finished_iso,
+                allow_private_nodes=True,
+            )
 
         # Optional probe-agent export
         if export_probe_path:
@@ -319,28 +369,12 @@ def run_cycle(
                 hmac_secret=os.environ.get("VPN_SUB_AGENT_SECRET") or None,
             )
 
-        # 7. Integrity manifest + verification, metrics, leak audit, 35d history retention & SQLite backup
-        finished_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # 7. Verify live integrity + zero-leak audit + reconciled telemetry & SQLite backup
         duration_sec = time.perf_counter() - t_start
-
-        integrity_verified = False
-        if pub_ok:
-            write_integrity_manifest(
-                repo_dir=repo_dir,
-                cfg=cfg,
-                feed_counts=feed_counts,
-                run_id=run_id,
-                updated_at_utc=finished_iso,
-            )
-            ok_int, int_errs = verify_published_integrity(repo_dir)
-            integrity_verified = ok_int
-            if not ok_int:
-                warnings.extend(f"integrity:{e}" for e in int_errs)
-        elif os.path.isfile(os.path.join(repo_dir, "manifest.json")):
-            ok_int, int_errs = verify_published_integrity(repo_dir)
-            integrity_verified = ok_int
-            if not ok_int:
-                warnings.extend(f"preserved_integrity:{e}" for e in int_errs)
+        ok_int, int_errs = verify_published_integrity(repo_dir) if os.path.isfile(os.path.join(repo_dir, "manifest.json")) else (False, ["manifest.json missing"])
+        integrity_verified = ok_int
+        if not ok_int and pub_ok:
+            warnings.extend(f"integrity:{e}" for e in int_errs)
 
         metrics = compute_run_metrics(
             run_id=run_id,
@@ -348,9 +382,16 @@ def run_cycle(
             started_at_utc=started_iso,
             finished_at_utc=finished_iso,
             duration_sec=duration_sec,
-            total_fetched=total_fetched,
+            raw_entries_processed=raw_entries_processed,
+            valid_parsed=valid_parsed,
             duplicates_removed=dup_removed,
+            unique_servers=len(unique_nodes),
             invalid_rejected=invalid_rejected,
+            rejection_reasons=rejection_reasons,
+            quarantine_skipped=quarantined_skipped,
+            seed_direct_to_stage2=len(seed_nodes),
+            stage1_screened=len(active_candidates),
+            stage1_passed=len(stage1_winners),
             all_probes=probe_results,
             published_slots=main_slots if pub_ok else [],
             leader=leader if pub_ok else None,
@@ -362,6 +403,8 @@ def run_cycle(
             private_servers_checked=private_checked,
             private_servers_working=private_working,
             integrity_verified=integrity_verified,
+            rollback_performed=rollback_performed,
+            xray_core_valid=bool(pub_ok and xray_exe),
         )
         write_status_and_report(
             repo_dir=repo_dir,
@@ -371,11 +414,8 @@ def run_cycle(
             adaptive_adjustments=prober.adaptive.adjustments,
         )
 
-        # Audit public metadata/report files for zero private credential/token leaks
-        priv_path = cfg.private_sources_file
-        if not os.path.isabs(priv_path):
-            priv_path = os.path.join(repo_dir, priv_path)
-        leak_findings = audit_public_files_for_leaks(repo_dir, extract_private_secrets(priv_path))
+        # Full public-repo leak audit (metadata + ALL published feeds/sub files)
+        leak_findings = audit_public_files_for_leaks(repo_dir, private_secrets)
         if leak_findings:
             warnings.extend(f"security_leak:{f}" for f in leak_findings)
             _log(f"[SECURITY WARN] Leak audit findings: {leak_findings}")
@@ -388,7 +428,7 @@ def run_cycle(
 
         _log(
             f"[DONE] published={pub_ok} integrity={integrity_verified} main={len(main_slots)} "
-            f"working={metrics.working_count}/{metrics.total_checked} "
+            f"working_sla={metrics.working_count}/{metrics.total_checked} over400={metrics.over_400ms_count} "
             f"med={metrics.median_latency_ms}ms p95={metrics.p95_latency_ms}ms max={metrics.max_latency_ms}ms "
             f"duration={metrics.duration_sec}s"
         )
@@ -443,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--probe-id", default=None, help="Probe node identifier")
     p_run.add_argument("--force-refresh", action="store_true", help="Bypass source HTTP cache TTL")
     p_run.add_argument("--no-speedtest", action="store_true", help="Skip bounded speed tests")
+    p_run.add_argument("--authorized-only", action="store_true", help="Use ONLY owner-authorized private/provider sources (skip community lists)")
+    p_run.add_argument("--publish-mode", choices=["public_repo", "private_endpoint"], default=None, help="Privacy isolation mode")
     p_run.add_argument("--export-probe", default=None, help="Export signed probe JSON report for central ingestion")
 
     p_daemon = sub.add_parser("daemon", help="Run continuous configurable scheduler loop (VPS/Docker)")
@@ -476,6 +518,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.probe_id = args.probe_id
         if getattr(args, "no_speedtest", False):
             cfg.enable_speedtest = False
+        if getattr(args, "authorized_only", False):
+            cfg.authorized_sources_only = True
+        if getattr(args, "publish_mode", None):
+            cfg.publish_mode = args.publish_mode
         run_cycle(
             repo_dir=repo_dir,
             cfg=cfg,

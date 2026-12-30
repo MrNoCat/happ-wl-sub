@@ -145,14 +145,27 @@ class TestScoringAndPublisher(unittest.TestCase):
         # Never creates fake non-existent Estonia/Switzerland slots!
         self.assertFalse(any("Estonia" in n or "Switzerland" in n for n in names))
 
-    def test_resilience_floor_adds_distinct_backups_only_when_under_5_slots(self):
-        # 6 distinct DE servers -> resilience floor fills up to 5 distinct backups (never 1 single SPOF!)
+    def test_no_forced_five_slot_padding_and_degraded_never_in_stable(self):
+        # 6 identical-country Shadowsocks servers -> MUST NOT pad with #2..#5! Only 1 slot emitted!
         same_country = [_make_q(f"de_{i}", "DE", ProtocolType.SHADOWSOCKS, ms=70.0 + i) for i in range(6)]
-        slots = organize_main_slots(same_country, min_resilience_slots=5)
-        self.assertEqual(len(slots), 5)
+        slots = organize_main_slots(same_country)
+        self.assertEqual(len(slots), 1)
         self.assertEqual(slots[0].display_name, "🇩🇪 Germany | Shadowsocks")
-        self.assertEqual(slots[1].display_name, "🇩🇪 Germany | Shadowsocks #2")
-        self.assertEqual(len({s.node.resolved_ipv4 for s in slots}), 5)
+
+        # Degraded server MUST NEVER appear in `stable` feed (even with low latency & 0 disconnects!)
+        with tempfile.TemporaryDirectory() as td:
+            cfg = AppConfig()
+            degraded_nl = _make_q("nl_deg", "NL", ProtocolType.VLESS_XTLS, ms=65.0, state=QualityState.DEGRADED, jitter=3.0)
+            healthy_de = _make_q("de_ok", "DE", ProtocolType.VLESS_XTLS, ms=80.0, state=QualityState.HEALTHY, jitter=5.0)
+            slots2 = organize_main_slots([degraded_nl, healthy_de])
+            ok, counts, _, _ = publish_all_feeds(td, cfg, slots2, [degraded_nl, healthy_de], healthy_de, xray_exe=None)
+            self.assertTrue(ok)
+            self.assertEqual(counts["main"], 2)
+            self.assertEqual(counts["stable"], 1)
+            with open(os.path.join(td, "feeds", "stable.txt"), encoding="utf-8") as sf:
+                stable_txt = urllib.parse.unquote(sf.read())
+            self.assertIn("Germany", stable_txt)
+            self.assertNotIn("Netherlands", stable_txt)
 
     def test_atomic_publisher_creates_all_7_feeds_and_preserves_last_good_on_empty(self):
         with tempfile.TemporaryDirectory() as td:

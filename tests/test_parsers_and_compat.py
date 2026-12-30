@@ -4,7 +4,7 @@ import base64
 import os
 import unittest
 
-from vpn_sub.compat import check_node_compatibility, validate_xray_json_configs
+from vpn_sub.compat import check_client_spec_compatibility, check_node_compatibility, validate_xray_json_configs
 from vpn_sub.config import AppConfig
 from vpn_sub.models import NetworkType, ProbeResult, ProtocolType, QualifiedServer, QualityState, ScoreBreakdown
 from vpn_sub.parsers import build_clean_uri, build_xray_outbound, deduplicate_nodes, parse_proxy_uri
@@ -100,8 +100,20 @@ class TestParsersAndCompat(unittest.TestCase):
             )
         configs = [build_auto_failover_json(items, items[0], cfg, flat_schema=True)]
         configs.extend(build_single_node_json(it, flat_schema=True) for it in items)
+        # Auto config MUST include INCY-required `stats: {}` and `block` outbound
+        self.assertIn("stats", configs[0])
+        self.assertTrue(any(ob.get("tag") == "block" for ob in configs[0]["outbounds"]))
         ok, errs = validate_xray_json_configs(XRAY_EXE, configs)
         self.assertTrue(ok, f"Xray 26.12 run -test failed: {errs}")
+
+    def test_separated_syntax_vs_client_spec_compat_never_claims_device_verification(self):
+        for _, uri in SAMPLE_URIS:
+            node = parse_proxy_uri(uri)
+            rep = check_client_spec_compatibility(node, "🇳🇱 Netherlands | Test", profile_title="m3owmeres ⚡Антизаглушка")
+            self.assertTrue(rep["syntax_valid"])
+            self.assertIn(rep["happ_spec_status"], ("pass", "warn"))
+            self.assertIn(rep["incy_spec_status"], ("pass", "warn"))
+            self.assertEqual(rep["client_runtime_verified"], "unverified_on_device")
 
 
 if __name__ == "__main__":

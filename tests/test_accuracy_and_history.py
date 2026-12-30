@@ -131,11 +131,13 @@ class TestAccuracyAndHistory(unittest.TestCase):
         self.assertTrue(sc_few_probes.score_capped)
         self.assertIn("insufficient_probes", sc_few_probes.missing_metrics)
 
-        # 4. Complete measurements + multi-day history -> high confidence, uncapped!
+        # 4. Complete measurements + real >=24h multi-day history -> high confidence, uncapped!
         full_avail = AvailabilityWindows(
-            uptime_24h_pct=100.0, samples_24h=8,
-            uptime_7d_pct=98.0, samples_7d=30,
-            uptime_30d_pct=97.0, samples_30d=90,
+            uptime_24h_pct=100.0, samples_24h=12,
+            uptime_7d_pct=98.0, samples_7d=48,
+            uptime_30d_pct=97.0, samples_30d=120,
+            observed_uptime_pct=97.0, observed_samples=120,
+            observation_hours=750.0, first_seen_utc="2026-11-29T00:00:00Z",
             disconnect_rate_pct=0.0, total_disconnects_7d=0,
         )
         sc_full = compute_score(
@@ -143,22 +145,42 @@ class TestAccuracyAndHistory(unittest.TestCase):
             disconnect_count=0, download_mbps=14.0, upload_mbps=6.0,
             packet_loss_pct=0.0, jitter_ms=2.5, history_uptime_pct=99.0,
             availability=full_avail, probes_passed=5, tcp_connect_ms=22.0, cold_total_ms=180.0,
+            p95_latency_ms=60.0, max_latency_ms=62.0,
         )
         self.assertFalse(sc_full.score_capped)
+        self.assertTrue(sc_full.sla_passed)
         self.assertEqual(sc_full.confidence_level, "high")
         self.assertGreaterEqual(sc_full.confidence_score, 80.0)
         self.assertGreater(sc_full.total_score, 85.0)
+        # Verify exact mathematical weighted sum invariant:
+        expected_sum = round(
+            0.35 * sc_full.latency_score
+            + 0.30 * sc_full.stability_score
+            + 0.25 * sc_full.speed_score
+            + 0.10 * sc_full.history_score,
+            2,
+        )
+        self.assertEqual(sc_full.uncapped_score, expected_sum)
+        self.assertEqual(sc_full.total_score, expected_sum)
 
-        # 5. Sparse 24h history (<3 samples) must NOT get high confidence
-        sparse_avail = AvailabilityWindows(uptime_24h_pct=100.0, samples_24h=1, uptime_7d_pct=100.0, samples_7d=1, uptime_30d_pct=100.0, samples_30d=1)
-        sc_sparse = compute_score(
+        # 5. Sub-24h observation span (<24h) MUST NOT report 'high' confidence or >50 history_score
+        short_avail = AvailabilityWindows(
+            uptime_24h_pct=None, samples_24h=5,
+            uptime_7d_pct=None, samples_7d=5,
+            uptime_30d_pct=None, samples_30d=5,
+            observed_uptime_pct=100.0, observed_samples=5,
+            observation_hours=2.5, first_seen_utc="2026-12-30T15:30:00Z",
+        )
+        sc_short = compute_score(
             effective_latency_ms=55.0, success_rate_pct=100.0, latency_stddev_ms=2.5,
             disconnect_count=0, download_mbps=14.0, upload_mbps=6.0,
             packet_loss_pct=0.0, jitter_ms=2.5, history_uptime_pct=100.0,
-            availability=sparse_avail, probes_passed=5, tcp_connect_ms=22.0, cold_total_ms=180.0,
+            availability=short_avail, probes_passed=5, tcp_connect_ms=22.0, cold_total_ms=180.0,
+            p95_latency_ms=60.0, max_latency_ms=62.0,
         )
-        self.assertNotEqual(sc_sparse.confidence_level, "high")
-        self.assertLessEqual(sc_sparse.history_score, 55.0)
+        self.assertNotEqual(sc_short.confidence_level, "high")
+        self.assertLessEqual(sc_short.history_score, 50.0)
+        self.assertIn("observation_under_24h", sc_short.missing_metrics)
 
     def test_24h_7d_30d_availability_windows_and_disconnect_penalty(self):
         with tempfile.TemporaryDirectory() as td:
@@ -198,22 +220,125 @@ class TestAccuracyAndHistory(unittest.TestCase):
             db.conn.commit()
 
             av = db.get_availability_windows("srv_hist", max_ms=400.0, now_ts=now)
+            # First row is 40 days ago (960h >= 720h) -> ALL 24h / 7d / 30d windows are matured!
+            self.assertGreaterEqual(av.observation_hours, 720.0)
             self.assertEqual(av.samples_24h, 2)
             self.assertEqual(av.uptime_24h_pct, 100.0)
             self.assertEqual(av.samples_7d, 4)
             self.assertEqual(av.uptime_7d_pct, 75.0)
             self.assertEqual(av.samples_30d, 6)
             self.assertAlmostEqual(av.uptime_30d_pct, 66.67, places=2)
+            self.assertAlmostEqual(av.observed_uptime_pct, 66.67, places=2)
+            self.assertEqual(av.observed_samples, 6)
             self.assertEqual(av.total_disconnects_7d, 2)
             self.assertEqual(av.disconnect_rate_pct, 10.0)
 
             # High 7d disconnect frequency must lower stability & total score
-            clean_av = AvailabilityWindows(100.0, 6, 100.0, 24, 100.0, 72, disconnect_rate_pct=0.0, total_disconnects_7d=0)
-            flaky_av = AvailabilityWindows(100.0, 6, 100.0, 24, 100.0, 72, disconnect_rate_pct=25.0, total_disconnects_7d=30)
+            clean_av = AvailabilityWindows(100.0, 12, 100.0, 48, 100.0, 120, 100.0, 120, 750.0, "", disconnect_rate_pct=0.0, total_disconnects_7d=0)
+            flaky_av = AvailabilityWindows(100.0, 12, 100.0, 48, 100.0, 120, 100.0, 120, 750.0, "", disconnect_rate_pct=25.0, total_disconnects_7d=30)
             sc_clean = compute_score(80.0, 100.0, 3.0, 0, 10.0, 5.0, 0.0, 3.0, 100.0, availability=clean_av, probes_passed=5, tcp_connect_ms=25.0, cold_total_ms=200.0)
             sc_flaky = compute_score(80.0, 100.0, 3.0, 0, 10.0, 5.0, 0.0, 3.0, 100.0, availability=flaky_av, probes_passed=5, tcp_connect_ms=25.0, cold_total_ms=200.0)
             self.assertGreater(sc_clean.stability_score, sc_flaky.stability_score)
             self.assertGreater(sc_clean.total_score, sc_flaky.total_score)
+
+            # Sub-24h observation span MUST leave 24h / 7d / 30d as None (NEVER fake 100% 30-day uptime!)
+            node_new = ServerNode(
+                server_id="srv_new", protocol_type=ProtocolType.VLESS_XTLS, protocol_family="vless",
+                host="95.85.226.143", resolved_ipv4="95.85.226.143", port=443,
+                transport="tcp", security="reality", sni="yandex.ru", raw_remark="NL", source="test", country_iso="NL",
+            )
+            db.upsert_server(node_new)
+            for offset_sec in (1800, 900, 60):
+                db.conn.execute(
+                    """
+                    INSERT INTO probe_history(
+                        server_id, probe_id, network_type, timestamp_utc, checked_ts,
+                        success, dns_ok, keepalive_med_ms, keepalive_p95_ms, keepalive_max_ms,
+                        probes_attempted, success_rate_pct, disconnect_count
+                    ) VALUES ('srv_new', 'p1', 'home', '2026-12-30T18:00:00Z', ?, 1, 1, 70.0, 75.0, 78.0, 5, 100.0, 0)
+                    """,
+                    (now - offset_sec,),
+                )
+            db.conn.commit()
+            av_new = db.get_availability_windows("srv_new", max_ms=400.0, now_ts=now)
+            self.assertAlmostEqual(av_new.observation_hours, 0.5, places=1)
+            self.assertEqual(av_new.observed_samples, 3)
+            self.assertEqual(av_new.observed_uptime_pct, 100.0)
+            self.assertIsNone(av_new.uptime_24h_pct)
+            self.assertIsNone(av_new.uptime_7d_pct)
+            self.assertIsNone(av_new.uptime_30d_pct)
+            db.close()
+
+    def test_strict_400ms_sla_consistency_rejects_p95_491_max_570_everywhere(self):
+        """Regression test for the Stage 2 contradiction: P50=117.9ms with P95=491.3ms / Max=569.8ms MUST fail SLA everywhere."""
+        from vpn_sub.config import AppConfig
+        from vpn_sub.metrics import compute_run_metrics
+        from vpn_sub.models import LatencyCategory, QualifiedServer, QualityState, probe_passes_sla
+        from vpn_sub.publisher import publish_all_feeds
+
+        with tempfile.TemporaryDirectory() as td:
+            db = StateDB(os.path.join(td, "sla.db"))
+            node = parse_proxy_uri(
+                f"vless://{VALID_UUID}@95.85.226.142:443?encryption=none&security=reality&type=tcp"
+                f"&flow=xtls-rprx-vision&sni=yandex.ru&fp=chrome&pbk={VALID_PBK}&sid=02827ef8#DE"
+            )
+            node.resolved_ipv4 = node.host
+            node.country_iso = "DE"
+            db.upsert_server(node)
+
+            spiky_pr = ProbeResult(
+                server_id=node.server_id, probe_id="ru-test", network_type=NetworkType.HOME,
+                timestamp_utc="2026-12-30T19:00:00Z", success=True,
+                connect_ms=74.2, tls_ms=226.1, ttfb_ms=92.1, http_ms=92.1, total_https_ms=319.1,
+                keepalive_med_ms=117.9, keepalive_p95_ms=491.3, keepalive_max_ms=569.8, keepalive_min_ms=90.0,
+                probes_attempted=5, probes_passed=5, success_rate_pct=100.0, latency_stddev_ms=190.0,
+            )
+
+            # 1. Canonical SLA gate & category
+            self.assertFalse(probe_passes_sla(spiky_pr, max_ms=400.0))
+            self.assertEqual(spiky_pr.sla_latency_ms, 569.8)
+            self.assertEqual(spiky_pr.category, LatencyCategory.EXCLUDED)
+
+            # 2. FSM MUST NEVER mark Healthy!
+            new_state = db.record_probe(spiky_pr, max_ms=400.0)
+            self.assertNotEqual(new_state, QualityState.HEALTHY)
+            self.assertEqual(new_state, QualityState.UNAVAILABLE)
+
+            # 3. Scoring MUST return sla_passed=False, latency_score=0, total_score=0
+            sc = compute_score(
+                spiky_pr.keepalive_med_ms, 100.0, 190.0, 0, 7.8, None, 0.0, 46.0, 100.0,
+                max_ms=400.0, probes_passed=5, tcp_connect_ms=74.2, cold_total_ms=319.1,
+                p95_latency_ms=spiky_pr.keepalive_p95_ms, max_latency_ms=spiky_pr.keepalive_max_ms,
+            )
+            self.assertFalse(sc.sla_passed)
+            self.assertEqual(sc.latency_score, 0.0)
+            self.assertEqual(sc.total_score, 0.0)
+
+            # 4. Publisher MUST reject it completely!
+            cfg = AppConfig()
+            q_bad = QualifiedServer(node=node, probe=spiky_pr, speed=None, state=QualityState.HEALTHY, score=sc, display_name="🇩🇪 Germany | XTLS")
+            ok_pub, _, warnings, _ = publish_all_feeds(td, cfg, [q_bad], [q_bad], q_bad, xray_exe=None)
+            self.assertFalse(ok_pub)
+            self.assertTrue(any("569.8ms > 400.0ms" in w for w in warnings), warnings)
+
+            # 5. Metrics MUST classify it under over_400ms_count (NOT working_count!)
+            m = compute_run_metrics(
+                run_id="r1", cfg=cfg, started_at_utc="2026-12-30T19:00:00Z", finished_at_utc="2026-12-30T19:01:00Z",
+                duration_sec=10.0, raw_entries_processed=10, valid_parsed=6, duplicates_removed=2,
+                unique_servers=4, invalid_rejected=4, rejection_reasons={"malformed_uri_or_params": 4},
+                quarantine_skipped=1, seed_direct_to_stage2=1, stage1_screened=2, stage1_passed=1,
+                all_probes=[spiky_pr], published_slots=[], leader=None, state_distribution={},
+                source_stats={}, feed_counts={}, fallback_preserved=False, warnings=[],
+            )
+            self.assertEqual(m.working_count, 0)
+            self.assertEqual(m.over_400ms_count, 1)
+            self.assertEqual(m.stage2_failed_count, 0)
+            # Reconciled funnel accounting invariants!
+            self.assertEqual(m.raw_entries_processed, m.valid_parsed + m.invalid_rejected)
+            self.assertEqual(sum(m.rejection_reasons.values()), m.invalid_rejected)
+            self.assertEqual(m.valid_parsed, m.unique_servers + m.duplicates_removed)
+            self.assertEqual(m.unique_servers, m.stage1_screened + m.seed_direct_to_stage2 + m.quarantine_skipped)
+            self.assertEqual(m.total_checked, m.working_count + m.over_400ms_count + m.stage2_failed_count)
             db.close()
 
     def test_stage1_sqlite_schema_auto_migrates_without_losing_data(self):

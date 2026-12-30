@@ -20,9 +20,10 @@ REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
+from vpn_sub.config import AppConfig
 from vpn_sub.proc_manager import ManagedXrayProcess, SUBPROCESS_FLAGS, is_pid_alive
 from vpn_sub.publisher import verify_published_integrity
-from vpn_sub.security import mask_secrets
+from vpn_sub.security import audit_public_files_for_leaks, extract_private_secrets, mask_secrets
 
 XRAY_EXE = os.path.join(REPO_DIR, "xray_bin", "xray.exe")
 LOG_PATH = os.path.join(REPO_DIR, "auto_update.log")
@@ -208,6 +209,13 @@ def main() -> int:
             if not ok_int:
                 log(f"ERROR: published file integrity check failed ({int_errs}); aborting git push.")
                 return 2
+
+        cfg_chk = AppConfig.load(repo_dir=REPO_DIR)
+        priv_p = cfg_chk.private_sources_file if os.path.isabs(cfg_chk.private_sources_file) else os.path.join(REPO_DIR, cfg_chk.private_sources_file)
+        leaks = audit_public_files_for_leaks(REPO_DIR, extract_private_secrets(priv_p))
+        if leaks:
+            log(f"ERROR: security leak audit blocked git push ({leaks}).")
+            return 3
 
         existing_paths = [p for p in PUBLISH_PATHS if os.path.exists(os.path.join(REPO_DIR, p))]
         add_res = run_git(["add"] + existing_paths)
