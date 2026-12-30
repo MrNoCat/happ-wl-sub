@@ -99,28 +99,15 @@
       },
       {
         "tag": "proxy-2",
-        "protocol": "vless",
+        "protocol": "shadowsocks",
         "settings": {
-          "address": "172.217.117.24",
+          "address": "13.37.226.36",
           "port": 443,
-          "id": "800a232e-97a0-4025-a3ab-afe7636ccacb",
-          "encryption": "none"
+          "method": "2022-blake3-chacha20-poly1305",
+          "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
         },
         "streamSettings": {
-          "network": "ws",
-          "security": "tls",
-          "tlsSettings": {
-            "serverName": "play.google.com",
-            "fingerprint": "chrome",
-            "allowInsecure": false,
-            "alpn": [
-              "http/1.1"
-            ]
-          },
-          "wsSettings": {
-            "path": "/",
-            "host": "tm-google-cloud-260151848748.europe-west3.run.app"
-          },
+          "network": "tcp",
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -131,10 +118,10 @@
         "tag": "proxy-3",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "54.154.181.65",
+          "address": "3.250.34.76",
           "port": 443,
           "method": "2022-blake3-chacha20-poly1305",
-          "password": "GNszb2qoQpqZsaHrvKkQiTqls5/AexAwjJreGSPc2+I="
+          "password": "nf/AMlpsWBQakG6pZ+DDC5XG79ZxDwMpsN4W/yozwKc="
         },
         "streamSettings": {
           "network": "tcp",
@@ -148,27 +135,10 @@
         "tag": "proxy-4",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "3.250.129.76",
+          "address": "108.130.124.60",
           "port": 443,
           "method": "2022-blake3-chacha20-poly1305",
-          "password": "WpKc4SE5TBuat1T8P+CXXyU9a8hDii+6LzyvoSt1x4M="
-        },
-        "streamSettings": {
-          "network": "tcp",
-          "sockopt": {
-            "tcpKeepAliveIdle": 300,
-            "tcpKeepAliveInterval": 60
-          }
-        }
-      },
-      {
-        "tag": "proxy-5",
-        "protocol": "shadowsocks",
-        "settings": {
-          "address": "13.37.226.36",
-          "port": 443,
-          "method": "2022-blake3-chacha20-poly1305",
-          "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
+          "password": "rBeuD9hXpLb0KHr0GLAA/wCB3RxtFf4GA/QfR37a9JM="
         },
         "streamSettings": {
           "network": "tcp",
@@ -229,148 +199,6 @@
           "type": "field",
           "network": "tcp,udp",
           "balancerTag": "auto-fastest"
-        }
-      ]
-    }
-  },
-  {
-    "remarks": "🇩🇪 Germany | VLESS",
-    "log": {
-      "loglevel": "warning"
-    },
-    "dns": {
-      "hosts": {
-        "localhost": "127.0.0.1",
-        "dns.google": [
-          "8.8.8.8",
-          "8.8.4.4"
-        ],
-        "cloudflare-dns.com": [
-          "1.1.1.1",
-          "1.0.0.1"
-        ]
-      },
-      "servers": [
-        {
-          "address": "localhost",
-          "domains": [
-            "full:localhost",
-            "domain:local",
-            "domain:lan",
-            "regexp:^[^.]+$"
-          ],
-          "skipFallback": true,
-          "queryStrategy": "UseIPv4",
-          "timeoutMs": 3000
-        },
-        {
-          "address": "https+local://common.dot.dns.yandex.net/dns-query",
-          "domains": [
-            "domain:ru",
-            "domain:su",
-            "domain:xn--p1ai"
-          ],
-          "skipFallback": true,
-          "queryStrategy": "UseIPv4",
-          "timeoutMs": 3000
-        },
-        "1.1.1.1",
-        "8.8.8.8"
-      ],
-      "queryStrategy": "UseIPv4"
-    },
-    "inbounds": [
-      {
-        "tag": "socks-in",
-        "listen": "127.0.0.1",
-        "port": 10808,
-        "protocol": "socks",
-        "settings": {
-          "auth": "noauth",
-          "udp": true
-        },
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      },
-      {
-        "tag": "http-in",
-        "listen": "127.0.0.1",
-        "port": 10809,
-        "protocol": "http",
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      }
-    ],
-    "outbounds": [
-      {
-        "tag": "proxy",
-        "protocol": "vless",
-        "settings": {
-          "address": "172.217.117.24",
-          "port": 443,
-          "id": "800a232e-97a0-4025-a3ab-afe7636ccacb",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "ws",
-          "security": "tls",
-          "tlsSettings": {
-            "serverName": "play.google.com",
-            "fingerprint": "chrome",
-            "allowInsecure": false,
-            "alpn": [
-              "http/1.1"
-            ]
-          },
-          "wsSettings": {
-            "path": "/",
-            "host": "tm-google-cloud-260151848748.europe-west3.run.app"
-          },
-          "sockopt": {
-            "tcpKeepAliveIdle": 300,
-            "tcpKeepAliveInterval": 60
-          }
-        }
-      },
-      {
-        "tag": "direct",
-        "protocol": "freedom",
-        "settings": {
-          "domainStrategy": "UseIPv4"
-        }
-      }
-    ],
-    "routing": {
-      "domainStrategy": "IPIfNonMatch",
-      "rules": [
-        {
-          "type": "field",
-          "ip": [
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "127.0.0.0/8",
-            "::1/128",
-            "fc00::/7"
-          ],
-          "outboundTag": "direct"
-        },
-        {
-          "type": "field",
-          "network": "tcp,udp",
-          "outboundTag": "proxy"
         }
       ]
     }
@@ -589,10 +417,10 @@
         "tag": "proxy",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "54.154.181.65",
+          "address": "13.37.226.36",
           "port": 443,
           "method": "2022-blake3-chacha20-poly1305",
-          "password": "GNszb2qoQpqZsaHrvKkQiTqls5/AexAwjJreGSPc2+I="
+          "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
         },
         "streamSettings": {
           "network": "tcp",
@@ -718,10 +546,10 @@
         "tag": "proxy",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "3.250.129.76",
+          "address": "3.250.34.76",
           "port": 443,
           "method": "2022-blake3-chacha20-poly1305",
-          "password": "WpKc4SE5TBuat1T8P+CXXyU9a8hDii+6LzyvoSt1x4M="
+          "password": "nf/AMlpsWBQakG6pZ+DDC5XG79ZxDwMpsN4W/yozwKc="
         },
         "streamSettings": {
           "network": "tcp",
@@ -847,10 +675,10 @@
         "tag": "proxy",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "13.37.226.36",
+          "address": "108.130.124.60",
           "port": 443,
           "method": "2022-blake3-chacha20-poly1305",
-          "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
+          "password": "rBeuD9hXpLb0KHr0GLAA/wCB3RxtFf4GA/QfR37a9JM="
         },
         "streamSettings": {
           "network": "tcp",

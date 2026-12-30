@@ -1,25 +1,25 @@
 # VPN Subscription Monitoring Report
 
-- **Updated (UTC):** `2026-12-30T16:08:29Z`
-- **Probe Node:** `ru-ertelecom-home` (`network_type=home`)
-- **Run Duration:** `281.4s`
-- **Auto Leader:** `🇩🇪 Germany | Shadowsocks` (score: `79.19`, confidence: `medium`)
+- **Updated (UTC):** `2026-12-30T16:17:05Z`
+- **Probe Node:** `ru-home-pc` (`network_type=home`)
+- **Run Duration:** `250.8s`
+- **Auto Leader:** `🇩🇪 Germany | Shadowsocks` (score: `80.24`, confidence: `medium`)
 - **Published Integrity:** `VERIFIED` (`manifest.json`, `feeds/checksums.sha256`)
 
 ## Summary Metrics
 
 | Metric | Value |
 |---|---|
-| Total fetched servers | 1557 |
-| Duplicates removed | 385 |
+| Total fetched servers | 1561 |
+| Duplicates removed | 389 |
 | Invalid / insecure rejected | 1531 |
-| Checked (Stage 2) | 19 |
-| Working (<= 400 ms) | 14 |
-| Over 400 ms (excluded) | 2 |
+| Checked (Stage 2) | 16 |
+| Working (<= 400 ms) | 12 |
+| Over 400 ms (excluded) | 0 |
 | Published in main feed | 5 |
-| Mean / Median / P95 / Max repeat latency | 137.1 / 106.1 / 306.7 / 366.0 ms |
-| Availability (current run) | 73.68% |
-| Geolocation verified / remark mismatches fixed | 5/5 verified, 1 mismatches corrected |
+| Mean / Median / P95 / Max repeat latency | 178.2 / 185.9 / 282.2 / 361.4 ms |
+| Availability (current run) | 75.0% |
+| Geolocation verified / remark mismatches fixed | 5/5 verified, 0 mismatches corrected |
 | Private / authorized VPS servers | 0/0 working |
 | Fallback preserved | False |
 
@@ -27,20 +27,20 @@
 
 | Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | 24h / 7d / 30d Uptime (Disc%) | Score (Conf) | Geo | State |
 |---|---:|---|---:|---:|---:|---|---|
-| 🇩🇪 Germany \| VLESS | 87.8 / 88.6 / 88.8 (excellent) | 31.5 / 286.4 / 92.4 / 380.3 | 9.34 / 0.61 Mbps, 12.3ms | 60.0% / 60.0% / 60.0% (0.0%) | 79.93 (high 84.9%) | DE (exit) | Degraded |
-| 🇩🇪 Germany \| Shadowsocks | 69.9 / 204.1 / 232.7 (excellent) | 62.8 / 661.7 / 92.6 / 755.5 | 23.99 / n/a Mbps, 47.75ms | 100.0% / 100.0% / 100.0% (0.0%) | 79.19 (medium 69.0%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #2 | 85.6 / 147.8 / 158.7 (excellent) | 76.4 / 1806.3 / 86.2 / 1893.4 | 8.09 / n/a Mbps, 114.88ms | 100.0% / 100.0% / 100.0% (0.0%) | 75.7 (medium 72.0%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #3 | 117.9 / 491.3 / 569.8 (good) | 74.2 / 226.1 / 92.1 / 319.1 | 7.8 / n/a Mbps, 46.03ms | 100.0% / 100.0% / 100.0% (0.0%) | 75.04 (medium 72.0%) | DE (exit) | Healthy |
-| 🇩🇪 Germany \| Shadowsocks #4 | 79.8 / 157.1 / 163.8 (excellent) | 63.1 / 283.4 / 96.8 / 380.9 | 9.24 / n/a Mbps, 112.25ms | 100.0% / 100.0% / 100.0% (0.0%) | 74.15 (medium 69.0%) | DE (exit, fixed) | Healthy |
+| 🇩🇪 Germany \| Shadowsocks | 74.1 / 223.9 / 260.8 (excellent) | 77.3 / 333.0 / 307.7 / 651.0 | 9.03 / n/a Mbps, 55.33ms | 100.0% / 100.0% / 100.0% (0.0%) | 80.24 (medium 72.0%) | DE (exit) | Healthy |
+| 🇩🇪 Germany \| Shadowsocks #2 | 76.8 / 95.0 / 95.7 (excellent) | 74.7 / 206.6 / 108.1 / 325.7 | 0.74 / n/a Mbps, 10.22ms | 100.0% / 100.0% / 100.0% (0.0%) | 68.47 (medium 72.0%) | DE (exit) | Healthy |
+| 🇩🇪 Germany \| Shadowsocks #3 | 199.3 / 283.3 / 295.2 (good) | 68.2 / 507.6 / 79.8 / 597.8 | 8.89 / n/a Mbps, 189.67ms | 100.0% / 100.0% / 100.0% (0.0%) | 67.45 (medium 74.9%) | DE (exit) | Healthy |
+| 🇩🇪 Germany \| Shadowsocks #4 | 137.8 / 247.2 / 261.7 (good) | 126.7 / 335.6 / 110.4 / 457.0 | 4.81 / n/a Mbps, 46.32ms | 100.0% / 100.0% / 100.0% (0.0%) | 66.91 (medium 74.9%) | DE (exit) | Healthy |
+| 🇩🇪 Germany \| Shadowsocks #5 | 214.3 / 396.9 / 409.2 (acceptable) | 83.8 / 1468.3 / 265.5 / 1744.6 | 7.56 / n/a Mbps, 192.12ms | 100.0% / 100.0% / 100.0% (0.0%) | 63.31 (medium 74.9%) | DE (exit) | Healthy |
 
 ## Feeds Published
 
 | Feed | Servers | URI | Base64 | Xray 26+ JSON | Legacy JSON |
 |---|---:|---|---|---|---|
 | `main` | 5 | `feeds/main.txt` | `feeds/main_b64.txt` | `feeds/main_x26.json` | `feeds/main_legacy.json` |
-| `fast` | 5 | `feeds/fast.txt` | `feeds/fast_b64.txt` | `feeds/fast_x26.json` | `feeds/fast_legacy.json` |
-| `stable` | 0 | `feeds/stable.txt` | `feeds/stable_b64.txt` | `feeds/stable_x26.json` | `feeds/stable_legacy.json` |
-| `vless` | 1 | `feeds/vless.txt` | `feeds/vless_b64.txt` | `feeds/vless_x26.json` | `feeds/vless_legacy.json` |
+| `fast` | 4 | `feeds/fast.txt` | `feeds/fast_b64.txt` | `feeds/fast_x26.json` | `feeds/fast_legacy.json` |
+| `stable` | 1 | `feeds/stable.txt` | `feeds/stable_b64.txt` | `feeds/stable_x26.json` | `feeds/stable_legacy.json` |
+| `vless` | 0 | `feeds/vless.txt` | `feeds/vless_b64.txt` | `feeds/vless_x26.json` | `feeds/vless_legacy.json` |
 | `hysteria2` | 0 | `feeds/hysteria2.txt` | `feeds/hysteria2_b64.txt` | `feeds/hysteria2_x26.json` | `feeds/hysteria2_legacy.json` |
 | `lte` | 0 | `feeds/lte.txt` | `feeds/lte_b64.txt` | `feeds/lte_x26.json` | `feeds/lte_legacy.json` |
 | `auto` | 5 | `feeds/auto.txt` | `feeds/auto_b64.txt` | `feeds/auto_x26.json` | `feeds/auto_legacy.json` |

@@ -103,36 +103,19 @@
       },
       {
         "tag": "proxy-2",
-        "protocol": "vless",
+        "protocol": "shadowsocks",
         "settings": {
-          "vnext": [
+          "servers": [
             {
-              "address": "172.217.117.24",
+              "address": "13.37.226.36",
               "port": 443,
-              "users": [
-                {
-                  "id": "800a232e-97a0-4025-a3ab-afe7636ccacb",
-                  "encryption": "none"
-                }
-              ]
+              "method": "2022-blake3-chacha20-poly1305",
+              "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
             }
           ]
         },
         "streamSettings": {
-          "network": "ws",
-          "security": "tls",
-          "tlsSettings": {
-            "serverName": "play.google.com",
-            "fingerprint": "chrome",
-            "allowInsecure": false,
-            "alpn": [
-              "http/1.1"
-            ]
-          },
-          "wsSettings": {
-            "path": "/",
-            "host": "tm-google-cloud-260151848748.europe-west3.run.app"
-          },
+          "network": "tcp",
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -145,10 +128,10 @@
         "settings": {
           "servers": [
             {
-              "address": "54.154.181.65",
+              "address": "3.250.34.76",
               "port": 443,
               "method": "2022-blake3-chacha20-poly1305",
-              "password": "GNszb2qoQpqZsaHrvKkQiTqls5/AexAwjJreGSPc2+I="
+              "password": "nf/AMlpsWBQakG6pZ+DDC5XG79ZxDwMpsN4W/yozwKc="
             }
           ]
         },
@@ -166,10 +149,10 @@
         "settings": {
           "servers": [
             {
-              "address": "3.250.129.76",
+              "address": "108.130.124.60",
               "port": 443,
               "method": "2022-blake3-chacha20-poly1305",
-              "password": "WpKc4SE5TBuat1T8P+CXXyU9a8hDii+6LzyvoSt1x4M="
+              "password": "rBeuD9hXpLb0KHr0GLAA/wCB3RxtFf4GA/QfR37a9JM="
             }
           ]
         },
@@ -187,10 +170,10 @@
         "settings": {
           "servers": [
             {
-              "address": "13.37.226.36",
+              "address": "3.250.129.76",
               "port": 443,
               "method": "2022-blake3-chacha20-poly1305",
-              "password": "+Swuws7mvR4pbA6jXQMD2jNPg0A9xX/Ozu+aHYTMdvg="
+              "password": "WpKc4SE5TBuat1T8P+CXXyU9a8hDii+6LzyvoSt1x4M="
             }
           ]
         },
