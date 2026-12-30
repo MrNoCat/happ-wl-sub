@@ -43,8 +43,11 @@ import zipfile
 PROFILE_TITLE = "m3owmeres ⚡Антизаглушка"
 AUTO_REMARK = "🇪🇺 Auto - Самый быстрый ⚡"
 PINNED_XRAY_VERSION = "v26.12.22"
-PREFERRED_COUNTRIES = ["NL", "DE", "EE", "CH", "TR", "FI", "PL"]
+# No country priority (purely fastest HTTPS HEAD <= 400ms), except mandatory 1 USA server
+PREFERRED_COUNTRIES: list[str] = []
+REQUIRED_COUNTRIES: list[str] = ["US"]
 EXCLUDED_COUNTRIES = {"RU"}
+USA_FALLBACK_SOURCE = "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt"
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
@@ -386,7 +389,6 @@ BLOCKED_NON_WL_SUFFIXES = (
 BLOCKED_NON_WL_EXACT = {"cloudflare.com", "www.cloudflare.com", "fuck.rkn"}
 # Entry ASNs empirically observed as TSPU-dropped / non-whitelisted on RU mobile networks
 BLOCKED_ENTRY_ASNS = {"AS216246", "AS29182"}
-ANTI_TSPU_FRAGMENT_PARAM = "50-100,1-5,1-3"
 
 
 def is_valid_public_host(host: str) -> bool:
@@ -435,8 +437,8 @@ def resolve_ipv4(host: str) -> str | None:
     return None
 
 
-def rewrite_vless_host_and_antitspu(base_uri: str, ipv4: str) -> str:
-    """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and attach clean anti-TSPU fragment param."""
+def rewrite_vless_host_clean(base_uri: str, ipv4: str) -> str:
+    """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and strip broken fragment/noises params."""
     u = urllib.parse.urlsplit(base_uri)
     userinfo = u.username or ""
     if u.password:
@@ -445,9 +447,8 @@ def rewrite_vless_host_and_antitspu(base_uri: str, ipv4: str) -> str:
     netloc = f"{userinfo}@{ipv4}:{port}" if userinfo else f"{ipv4}:{port}"
 
     qs_pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
-    # Remove any old fragment/noises params; keep only clean 3-part fragment compatible with Happ iOS 6.5+
+    # Strip fragment/noises: on Happ iOS 6.5+ fragment breaks xtls-rprx-vision and triples gRPC latency
     filtered = [(k, v) for k, v in qs_pairs if k.lower() not in ("fragment", "noises")]
-    filtered.append(("fragment", ANTI_TSPU_FRAGMENT_PARAM))
     new_query = urllib.parse.urlencode(filtered, safe=",-/:")
     return urllib.parse.urlunsplit((u.scheme, netloc, u.path, new_query, ""))
 
@@ -516,7 +517,6 @@ def build_vless_outbound_from_parts(
         stream["sockopt"] = {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60,
-            "dialerProxy": "fragment",
         }
 
     return {
@@ -560,13 +560,17 @@ def parse_vless(line: str, flat_vless: bool = True, require_wl_tag: bool = False
             return None
 
         # Russia TSPU / mobile whitelist resilience:
-        # Allow VLESS Reality (tcp/raw/grpc/xhttp) OR VLESS TLS+Vision (tcp/raw).
+        # Allow VLESS Reality (tcp/raw/grpc/xhttp) OR VLESS TLS (xhttp/grpc, or tcp/raw with xtls-rprx-vision).
         # Reject plain TLS+WebSocket (ws/httpupgrade) which passes from US CI runners but is widely blocked in RU.
         if sec == "reality":
             if net not in ("tcp", "raw", "grpc", "xhttp"):
                 return None
         elif sec == "tls":
-            if net not in ("tcp", "raw") or flow not in ("xtls-rprx-vision", "xtls-rprx-vision-udp443"):
+            if net in ("xhttp", "grpc"):
+                pass
+            elif net in ("tcp", "raw") and flow in ("xtls-rprx-vision", "xtls-rprx-vision-udp443"):
+                pass
+            else:
                 return None
         else:
             return None
@@ -1015,8 +1019,8 @@ def build_anti_tspu_fragment_outbound() -> dict:
 def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
     """
     Build the '🇪🇺 Auto - Самый быстрый ⚡' Xray JSON config:
-    Uses burstObservatory + leastPing balancer across all selected anti-whitelist nodes,
-    with pre-resolved IPv4 addresses + anti-TSPU fragment/noise dialerProxy.
+    Uses burstObservatory + leastPing balancer across all selected nodes,
+    with pre-resolved IPv4 addresses + tcpKeepAlive (no fragment so Vision/gRPC stay fast and stable).
     """
     outbounds = []
     for idx, node in enumerate(selected, 1):
@@ -1029,7 +1033,6 @@ def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
                 override_address=node.get("resolved_ipv4"),
             )
         )
-    outbounds.append(build_anti_tspu_fragment_outbound())
     outbounds.append({"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}})
 
     return {
@@ -1089,7 +1092,6 @@ def build_single_node_config(node: dict, label: str, flat_vless: bool) -> dict:
         "inbounds": build_happ_json_inbounds(),
         "outbounds": [
             outbound,
-            build_anti_tspu_fragment_outbound(),
             {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}},
         ],
         "routing": {
@@ -1133,6 +1135,60 @@ def load_sources(path: str) -> list[str]:
             if line and not line.startswith("#"):
                 urls.append(line)
     return urls
+
+
+def find_fallback_usa_node(xray_exe: str, flat_vless: bool, max_ms: float) -> dict | None:
+    """
+    If no Russian-relay whitelist USA server passed <= max_ms, find the fastest verified
+    VLESS Reality USA server (<= max_ms) from igareck's Russia-checked BLACK_VLESS_RUS list.
+    """
+    print("No WL USA server passed <= max_ms; searching Russia-checked USA Reality fallback...", flush=True)
+    try:
+        text = fetch_text(USA_FALLBACK_SOURCE, timeout=15)
+    except Exception as e:
+        print(f"USA fallback fetch failed: {e}", flush=True)
+        return None
+
+    usa_nodes: list[dict] = []
+    seen_u: set[str] = set()
+    for line in text.splitlines():
+        parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=False)
+        if not parsed or parsed["security"] != "reality" or parsed["base_uri"] in seen_u:
+            continue
+        nm = parsed["name"]
+        if "🇺🇸" in nm or "united states" in nm.lower() or "usa" in nm.lower():
+            seen_u.add(parsed["base_uri"])
+            parsed["source"] = "igareck/BLACK_VLESS_RUS.txt (USA fallback)"
+            usa_nodes.append(parsed)
+
+    if not usa_nodes:
+        return None
+
+    working = run_xray_screen_batch(xray_exe, usa_nodes[:60], base_port=24900, timeout=3.2)
+    working.sort(key=lambda x: x["screen_https_ms"])
+    cands: list[dict] = []
+    shp: set[tuple[str, int]] = set()
+    for w in working:
+        hp = (w["host"], w["port"])
+        if hp not in shp:
+            shp.add(hp)
+            cands.append(w)
+        if len(cands) >= 12:
+            break
+
+    verified = benchmark_sequential(xray_exe, cands, base_port=25200, max_probe_ms=max(max_ms * 2.5, 1200.0))
+    for n in verified:
+        if n["https_head_med"] <= max_ms:
+            ipv4 = resolve_ipv4(n["host"])
+            if not ipv4:
+                continue
+            n["resolved_ipv4"] = ipv4
+            n["country_iso"] = "US"
+            n["display_label"] = "🇺🇸 USA"
+            n["is_wl"] = False
+            print(f"  [USA fallback OK] 🇺🇸 USA ({ipv4}) | HTTPS HEAD={n['https_head_med']:.1f}ms | {n['security']}/{n['type']}", flush=True)
+            return n
+    return None
 
 
 def main():
@@ -1271,15 +1327,27 @@ def main():
 
     unique_countries = not args.allow_duplicate_countries
     used_fallback = False
+    priority_list = REQUIRED_COUNTRIES + [c for c in PREFERRED_COUNTRIES if c not in REQUIRED_COUNTRIES]
     selected = select_diverse_nodes(
-        verified, args.max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES, unique_countries=unique_countries
+        verified, args.max_ms, args.limit, priority_list, EXCLUDED_COUNTRIES, unique_countries=unique_countries
     )
     if not selected and args.fallback_max_ms > args.max_ms:
         selected = select_diverse_nodes(
-            verified, args.fallback_max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES, unique_countries=unique_countries
+            verified, args.fallback_max_ms, args.limit, priority_list, EXCLUDED_COUNTRIES, unique_countries=unique_countries
         )
         if selected:
             used_fallback = True
+
+    # Guarantee mandatory 1 USA server (<= max_ms) even if none existed in pure RU-WL sources
+    if "US" in REQUIRED_COUNTRIES and not any(n.get("country_iso") == "US" for n in selected):
+        usa_node = find_fallback_usa_node(xray_exe, flat_vless=flat_vless, max_ms=args.max_ms)
+        if usa_node:
+            if len(selected) >= args.limit:
+                selected = selected[: args.limit - 1] + [usa_node]
+            else:
+                selected.append(usa_node)
+            # Keep true RU-whitelist relays ahead of non-WL USA fallback so Auto (proxy-1) is always a true WL relay
+            selected.sort(key=lambda x: (0 if x.get("is_wl", True) else 1, x["https_head_med"], x["https_head_min"]))
 
     mode_str = f"fallback <= {args.fallback_max_ms:.0f}ms" if used_fallback else f"strict <= {args.max_ms:.0f}ms"
     print(f"\nVerified total: {len(verified)} | Selected ({mode_str}, country-diverse, no RU): {len(selected)}/{args.limit}", flush=True)
@@ -1367,7 +1435,7 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
-    # Explicitly disables noises (fixes Happ iOS 6.5.0 'mask with type noise' error) while keeping clean fragmentation
+    # Explicitly disables fragmentation & noises so Happ iOS 6.5+ never breaks xtls-rprx-vision or slows gRPC
     header_lines = [
         f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
@@ -1375,10 +1443,7 @@ def main():
         "#proxy-ping-mode: keepalive",
         "#proxy-ping-timeout: 10",
         f"#check-url-via-proxy: {GSTATIC_URL}",
-        "#fragmentation-enable: 1",
-        "#fragmentation-packets: 1-3",
-        "#fragmentation-length: 50-100",
-        "#fragmentation-interval: 1-5",
+        "#fragmentation-enable: false",
         "#noises-enable: false",
         "#subscription-autoconnect: 1",
         "#subscription-autoconnect-type: lowestdelay",
@@ -1388,11 +1453,11 @@ def main():
     vless_lines = []
     if selected:
         # Always FIRST in sub.txt: "🇪🇺 Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
-        best_uri = rewrite_vless_host_and_antitspu(selected[0]["base_uri"], selected[0]["resolved_ipv4"])
+        best_uri = rewrite_vless_host_clean(selected[0]["base_uri"], selected[0]["resolved_ipv4"])
         vless_lines.append(rename_vless_uri(best_uri, AUTO_REMARK))
 
     for n, label in zip(selected, labels):
-        node_uri = rewrite_vless_host_and_antitspu(n["base_uri"], n["resolved_ipv4"])
+        node_uri = rewrite_vless_host_clean(n["base_uri"], n["resolved_ipv4"])
         vless_lines.append(rename_vless_uri(node_uri, label))
 
     plain_content = "\n".join(header_lines + vless_lines) + "\n"
