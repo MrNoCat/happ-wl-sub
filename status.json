@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-30T13:12:33Z",
+  "updated_at_utc": "2026-12-30T13:23:24Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
   "limit": 8,
@@ -19,14 +19,26 @@
   },
   "selected": [
     {
+      "name": "🇳🇱 The Netherlands — #15",
+      "host": "185.86.145.174",
+      "port": 20004,
+      "security": "reality",
+      "type": "raw",
+      "sni": "ligastavok.ru",
+      "https_head_med_ms": 177.2,
+      "https_head_min_ms": 173.8,
+      "http_head_min_ms": null,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
       "name": "🇺🇸 United States | TG: @HardVpn_robot t.me/rjsxrd",
       "host": "216.106.178.169",
       "port": 8443,
       "security": "reality",
       "type": "tcp",
       "sni": "adfstat.yandex.ru",
-      "https_head_med_ms": 23.3,
-      "https_head_min_ms": 23.3,
+      "https_head_med_ms": 24.0,
+      "https_head_min_ms": 23.5,
       "http_head_min_ms": null,
       "source": "rjsxrd/bypass-1.txt"
     },
@@ -37,20 +49,8 @@
       "security": "reality",
       "type": "tcp",
       "sni": "de.stream-node6.com",
-      "https_head_med_ms": 91.7,
-      "https_head_min_ms": 91.4,
-      "http_head_min_ms": null,
-      "source": "rjsxrd/bypass-1.txt"
-    },
-    {
-      "name": "🇬🇧 United Kingdom | TG: @HardVpn_robot t.me/rjsxrd",
-      "host": "179.253.160.51",
-      "port": 8443,
-      "security": "reality",
-      "type": "tcp",
-      "sni": "nl20.zelviroi.org",
       "https_head_med_ms": 93.7,
-      "https_head_min_ms": 93.6,
+      "https_head_min_ms": 93.3,
       "http_head_min_ms": null,
       "source": "rjsxrd/bypass-1.txt"
     },
@@ -61,8 +61,20 @@
       "security": "reality",
       "type": "tcp",
       "sni": "adfstat.yandex.ru",
-      "https_head_med_ms": 94.7,
-      "https_head_min_ms": 94.6,
+      "https_head_med_ms": 96.2,
+      "https_head_min_ms": 95.4,
+      "http_head_min_ms": null,
+      "source": "rjsxrd/bypass-1.txt"
+    },
+    {
+      "name": "🇬🇧 United Kingdom | TG: @HardVpn_robot t.me/rjsxrd",
+      "host": "179.253.160.51",
+      "port": 8443,
+      "security": "reality",
+      "type": "tcp",
+      "sni": "nl20.zelviroi.org",
+      "https_head_med_ms": 96.4,
+      "https_head_min_ms": 96.2,
       "http_head_min_ms": null,
       "source": "rjsxrd/bypass-1.txt"
     },
@@ -73,8 +85,8 @@
       "security": "reality",
       "type": "tcp",
       "sni": "plcdn-a1.msemse.ru",
-      "https_head_med_ms": 108.8,
-      "https_head_min_ms": 108.0,
+      "https_head_med_ms": 104.8,
+      "https_head_min_ms": 104.5,
       "http_head_min_ms": null,
       "source": "igareck/BLACK_VLESS_RUS.txt"
     },
@@ -85,8 +97,8 @@
       "security": "reality",
       "type": "tcp",
       "sni": "fi1.s812331.shop",
-      "https_head_med_ms": 126.6,
-      "https_head_min_ms": 124.0,
+      "https_head_med_ms": 110.5,
+      "https_head_min_ms": 109.8,
       "http_head_min_ms": null,
       "source": "rjsxrd/bypass-1.txt"
     },
@@ -97,22 +109,10 @@
       "security": "reality",
       "type": "tcp",
       "sni": "bl3-mwscloud.msemse.ru",
-      "https_head_med_ms": 138.1,
-      "https_head_min_ms": 137.3,
+      "https_head_med_ms": 123.7,
+      "https_head_min_ms": 118.9,
       "http_head_min_ms": null,
       "source": "happ-tmn/reality.txt"
-    },
-    {
-      "name": "🇳🇱 The Netherlands — #15",
-      "host": "185.86.145.174",
-      "port": 20004,
-      "security": "reality",
-      "type": "raw",
-      "sni": "ligastavok.ru",
-      "https_head_med_ms": 176.5,
-      "https_head_min_ms": 174.1,
-      "http_head_min_ms": null,
-      "source": "wl/main/vless_universal.txt"
     }
   ]
 }
