@@ -62,6 +62,7 @@ CF_PATH = "/generate_204"
 
 COUNTRY_NAMES: dict[str, str] = {
     "AE": "UAE",
+    "AL": "Albania",
     "AM": "Armenia",
     "AT": "Austria",
     "AU": "Australia",
@@ -1194,18 +1195,18 @@ def fill_from_ru_checked_reality(
         working.extend(run_xray_screen_batch(xray_exe, nodes[i : i + 60], base_port=24500 + (bi % 5) * 100, timeout=3.2))
     working.sort(key=lambda x: x["screen_https_ms"])
 
-    # Pre-resolve IPv4 + batch GeoIP for Stage-1 Tier-2 winners (fast single batch HTTP call, no serial DNS hang)
+    # Pre-resolve IPv4 + batch GeoIP for Stage-1 Tier-2 winners (dedupe by resolved IPv4:port!)
     w_resolved: list[dict] = []
     w_ips: list[str] = []
-    seen_w_hp: set[tuple[str, int]] = set()
+    seen_w_ip_port: set[tuple[str, int]] = {(n.get("resolved_ipv4", ""), n["port"]) for n in existing_selected}
     for w in working[:120]:
-        hp = (w["host"], w["port"])
-        if hp in seen_w_hp:
-            continue
         ipv4 = resolve_ipv4(w["host"])
         if not ipv4:
             continue
-        seen_w_hp.add(hp)
+        ip_port = (ipv4, w["port"])
+        if ip_port in seen_w_ip_port:
+            continue
+        seen_w_ip_port.add(ip_port)
         w["resolved_ipv4"] = ipv4
         w_ips.append(ipv4)
         w_resolved.append(w)
@@ -1540,14 +1541,14 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
-    # Explicitly disables fragmentation & noises so Happ iOS 6.5+ never breaks xtls-rprx-vision or slows gRPC
+    # Use #ping-type: tcp so Happ pings servers directly bypassing VPN (no n/a while VPN is active),
+    # while build_sub.py still verifies real HTTPS HEAD <= 400ms on the backend before publishing.
     header_lines = [
         f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
-        "#ping-type: proxy-head",
-        "#proxy-ping-mode: keepalive",
-        "#proxy-ping-timeout: 10",
-        f"#check-url-via-proxy: {GSTATIC_URL}",
+        "#ping-type: tcp",
+        "#ping-result: time",
+        "#subscription-ping-onopen-enabled: 1",
         "#fragmentation-enable: false",
         "#noises-enable: false",
         "#subscription-autoconnect: 1",
