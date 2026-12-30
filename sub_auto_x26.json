@@ -5,7 +5,41 @@
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -50,7 +84,33 @@
         "tag": "proxy-1",
         "protocol": "vless",
         "settings": {
-          "address": "edge.shadowshine.cc",
+          "address": "83.166.235.247",
+          "port": 443,
+          "id": "093f74ea-51a4-4862-a9aa-c4a1fa839280",
+          "encryption": "none",
+          "flow": "xtls-rprx-vision"
+        },
+        "streamSettings": {
+          "network": "raw",
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "finland.daugava-analytics.com",
+            "fingerprint": "firefox",
+            "publicKey": "yLJ9pU3dyXmE5Ev6NmddWnGfguWOQz3BF6s2CjRvbVg",
+            "shortId": "e19a2a11411fb1fa"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
+          }
+        }
+      },
+      {
+        "tag": "proxy-2",
+        "protocol": "vless",
+        "settings": {
+          "address": "176.123.161.19",
           "port": 443,
           "id": "60eb3f4c-c547-40f4-802c-46579e9873ad",
           "encryption": "none",
@@ -61,32 +121,16 @@
           "security": "tls",
           "tlsSettings": {
             "serverName": "ne.shadownet.pro",
-            "fingerprint": "edge",
+            "fingerprint": "ios",
             "alpn": [
               "h2",
               "http/1.1"
             ]
-          }
-        }
-      },
-      {
-        "tag": "proxy-2",
-        "protocol": "vless",
-        "settings": {
-          "address": "193.233.89.39",
-          "port": 443,
-          "id": "31cd4fca-b4bd-4434-871d-7832dc7f5482",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
-        },
-        "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "biliberda.spectrus.space",
-            "fingerprint": "safari",
-            "publicKey": "mb0tqhaP_7faGs4-HuGve9OSN8GJoMyeIIKKo2VNAWg",
-            "shortId": "0b51ddf12911312d"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
@@ -110,6 +154,11 @@
           },
           "grpcSettings": {
             "serviceName": "google.storage.v2.Storage"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
@@ -133,80 +182,16 @@
           },
           "grpcSettings": {
             "serviceName": "google.storage.v2.Storage"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
         "tag": "proxy-5",
-        "protocol": "vless",
-        "settings": {
-          "address": "pl.u1.1tut1.click",
-          "port": 443,
-          "id": "7fe96d39-d98a-4bd1-9e40-8b37b721e09f",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "grpc",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "id.vk.com",
-            "fingerprint": "chrome",
-            "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
-            "shortId": "",
-            "spiderX": "/"
-          },
-          "grpcSettings": {
-            "serviceName": "vless-grpc-reality"
-          }
-        }
-      },
-      {
-        "tag": "proxy-6",
-        "protocol": "vless",
-        "settings": {
-          "address": "ns.u1.1tut1.click",
-          "port": 443,
-          "id": "7fe96d39-d98a-4bd1-9e40-8b37b721e09f",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "grpc",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "id.vk.com",
-            "fingerprint": "chrome",
-            "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
-            "shortId": "",
-            "spiderX": "/"
-          },
-          "grpcSettings": {
-            "serviceName": "vless-grpc-reality"
-          }
-        }
-      },
-      {
-        "tag": "proxy-7",
-        "protocol": "vless",
-        "settings": {
-          "address": "finland.bridge.daugava-analytics.com",
-          "port": 443,
-          "id": "093f74ea-51a4-4862-a9aa-c4a1fa839280",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
-        },
-        "streamSettings": {
-          "network": "raw",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "finland.daugava-analytics.com",
-            "fingerprint": "ios",
-            "publicKey": "yLJ9pU3dyXmE5Ev6NmddWnGfguWOQz3BF6s2CjRvbVg",
-            "shortId": "e19a2a11411fb1fa"
-          }
-        }
-      },
-      {
-        "tag": "proxy-8",
         "protocol": "vless",
         "settings": {
           "address": "81.26.186.53",
@@ -223,12 +208,39 @@
             "fingerprint": "firefox",
             "publicKey": "Y_8zRhUBa3u3IpIkQWE0HrT62UMSzSz4D6C20VpVgVg",
             "shortId": "f8beab26"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
+          },
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
+          ]
+        }
+      },
+      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "burstObservatory": {
@@ -279,12 +291,46 @@
     }
   },
   {
-    "remarks": "🇳🇱 Netherlands",
+    "remarks": "🇫🇮 Finland",
     "log": {
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -329,28 +375,53 @@
         "tag": "proxy",
         "protocol": "vless",
         "settings": {
-          "address": "edge.shadowshine.cc",
+          "address": "83.166.235.247",
           "port": 443,
-          "id": "60eb3f4c-c547-40f4-802c-46579e9873ad",
+          "id": "093f74ea-51a4-4862-a9aa-c4a1fa839280",
           "encryption": "none",
           "flow": "xtls-rprx-vision"
         },
         "streamSettings": {
           "network": "raw",
-          "security": "tls",
-          "tlsSettings": {
-            "serverName": "ne.shadownet.pro",
-            "fingerprint": "edge",
-            "alpn": [
-              "h2",
-              "http/1.1"
-            ]
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "finland.daugava-analytics.com",
+            "fingerprint": "firefox",
+            "publicKey": "yLJ9pU3dyXmE5Ev6NmddWnGfguWOQz3BF6s2CjRvbVg",
+            "shortId": "e19a2a11411fb1fa"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
+          },
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
+          ]
+        }
+      },
+      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "routing": {
@@ -377,12 +448,46 @@
     }
   },
   {
-    "remarks": "🇱🇻 Latvia",
+    "remarks": "🇳🇱 Netherlands",
     "log": {
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -427,26 +532,55 @@
         "tag": "proxy",
         "protocol": "vless",
         "settings": {
-          "address": "193.233.89.39",
+          "address": "176.123.161.19",
           "port": 443,
-          "id": "31cd4fca-b4bd-4434-871d-7832dc7f5482",
+          "id": "60eb3f4c-c547-40f4-802c-46579e9873ad",
           "encryption": "none",
           "flow": "xtls-rprx-vision"
         },
         "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "biliberda.spectrus.space",
-            "fingerprint": "safari",
-            "publicKey": "mb0tqhaP_7faGs4-HuGve9OSN8GJoMyeIIKKo2VNAWg",
-            "shortId": "0b51ddf12911312d"
+          "network": "raw",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "ne.shadownet.pro",
+            "fingerprint": "ios",
+            "alpn": [
+              "h2",
+              "http/1.1"
+            ]
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
+          },
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
+          ]
+        }
+      },
+      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "routing": {
@@ -478,7 +612,41 @@
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -539,12 +707,39 @@
           },
           "grpcSettings": {
             "serviceName": "google.storage.v2.Storage"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
+          },
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
+          ]
+        }
+      },
+      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "routing": {
@@ -576,7 +771,41 @@
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -637,306 +866,39 @@
           },
           "grpcSettings": {
             "serviceName": "google.storage.v2.Storage"
-          }
-        }
-      },
-      {
-        "tag": "direct",
-        "protocol": "freedom"
-      }
-    ],
-    "routing": {
-      "domainStrategy": "IPIfNonMatch",
-      "rules": [
-        {
-          "type": "field",
-          "ip": [
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "127.0.0.0/8",
-            "::1/128",
-            "fc00::/7"
-          ],
-          "outboundTag": "direct"
-        },
-        {
-          "type": "field",
-          "network": "tcp,udp",
-          "outboundTag": "proxy"
-        }
-      ]
-    }
-  },
-  {
-    "remarks": "🇵🇱 Poland",
-    "log": {
-      "loglevel": "warning"
-    },
-    "dns": {
-      "servers": [
-        "1.1.1.1",
-        "8.8.8.8"
-      ],
-      "queryStrategy": "UseIPv4"
-    },
-    "inbounds": [
-      {
-        "tag": "socks-in",
-        "listen": "127.0.0.1",
-        "port": 10808,
-        "protocol": "socks",
-        "settings": {
-          "auth": "noauth",
-          "udp": true
-        },
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      },
-      {
-        "tag": "http-in",
-        "listen": "127.0.0.1",
-        "port": 10809,
-        "protocol": "http",
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      }
-    ],
-    "outbounds": [
-      {
-        "tag": "proxy",
-        "protocol": "vless",
-        "settings": {
-          "address": "pl.u1.1tut1.click",
-          "port": 443,
-          "id": "7fe96d39-d98a-4bd1-9e40-8b37b721e09f",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "grpc",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "id.vk.com",
-            "fingerprint": "chrome",
-            "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
-            "shortId": "",
-            "spiderX": "/"
           },
-          "grpcSettings": {
-            "serviceName": "vless-grpc-reality"
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
-        "tag": "direct",
-        "protocol": "freedom"
-      }
-    ],
-    "routing": {
-      "domainStrategy": "IPIfNonMatch",
-      "rules": [
-        {
-          "type": "field",
-          "ip": [
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "127.0.0.0/8",
-            "::1/128",
-            "fc00::/7"
-          ],
-          "outboundTag": "direct"
-        },
-        {
-          "type": "field",
-          "network": "tcp,udp",
-          "outboundTag": "proxy"
-        }
-      ]
-    }
-  },
-  {
-    "remarks": "🇳🇴 Norway",
-    "log": {
-      "loglevel": "warning"
-    },
-    "dns": {
-      "servers": [
-        "1.1.1.1",
-        "8.8.8.8"
-      ],
-      "queryStrategy": "UseIPv4"
-    },
-    "inbounds": [
-      {
-        "tag": "socks-in",
-        "listen": "127.0.0.1",
-        "port": 10808,
-        "protocol": "socks",
+        "tag": "fragment",
+        "protocol": "freedom",
         "settings": {
-          "auth": "noauth",
-          "udp": true
-        },
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      },
-      {
-        "tag": "http-in",
-        "listen": "127.0.0.1",
-        "port": 10809,
-        "protocol": "http",
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      }
-    ],
-    "outbounds": [
-      {
-        "tag": "proxy",
-        "protocol": "vless",
-        "settings": {
-          "address": "ns.u1.1tut1.click",
-          "port": 443,
-          "id": "7fe96d39-d98a-4bd1-9e40-8b37b721e09f",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "grpc",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "id.vk.com",
-            "fingerprint": "chrome",
-            "publicKey": "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc",
-            "shortId": "",
-            "spiderX": "/"
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
           },
-          "grpcSettings": {
-            "serviceName": "vless-grpc-reality"
-          }
-        }
-      },
-      {
-        "tag": "direct",
-        "protocol": "freedom"
-      }
-    ],
-    "routing": {
-      "domainStrategy": "IPIfNonMatch",
-      "rules": [
-        {
-          "type": "field",
-          "ip": [
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "127.0.0.0/8",
-            "::1/128",
-            "fc00::/7"
-          ],
-          "outboundTag": "direct"
-        },
-        {
-          "type": "field",
-          "network": "tcp,udp",
-          "outboundTag": "proxy"
-        }
-      ]
-    }
-  },
-  {
-    "remarks": "🇫🇮 Finland",
-    "log": {
-      "loglevel": "warning"
-    },
-    "dns": {
-      "servers": [
-        "1.1.1.1",
-        "8.8.8.8"
-      ],
-      "queryStrategy": "UseIPv4"
-    },
-    "inbounds": [
-      {
-        "tag": "socks-in",
-        "listen": "127.0.0.1",
-        "port": 10808,
-        "protocol": "socks",
-        "settings": {
-          "auth": "noauth",
-          "udp": true
-        },
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
           ]
         }
       },
       {
-        "tag": "http-in",
-        "listen": "127.0.0.1",
-        "port": 10809,
-        "protocol": "http",
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      }
-    ],
-    "outbounds": [
-      {
-        "tag": "proxy",
-        "protocol": "vless",
-        "settings": {
-          "address": "finland.bridge.daugava-analytics.com",
-          "port": 443,
-          "id": "093f74ea-51a4-4862-a9aa-c4a1fa839280",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
-        },
-        "streamSettings": {
-          "network": "raw",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "finland.daugava-analytics.com",
-            "fingerprint": "ios",
-            "publicKey": "yLJ9pU3dyXmE5Ev6NmddWnGfguWOQz3BF6s2CjRvbVg",
-            "shortId": "e19a2a11411fb1fa"
-          }
-        }
-      },
-      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "routing": {
@@ -968,7 +930,41 @@
       "loglevel": "warning"
     },
     "dns": {
+      "hosts": {
+        "localhost": "127.0.0.1",
+        "dns.google": [
+          "8.8.8.8",
+          "8.8.4.4"
+        ],
+        "cloudflare-dns.com": [
+          "1.1.1.1",
+          "1.0.0.1"
+        ]
+      },
       "servers": [
+        {
+          "address": "localhost",
+          "domains": [
+            "full:localhost",
+            "domain:local",
+            "domain:lan",
+            "regexp:^[^.]+$"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
+        {
+          "address": "https+local://common.dot.dns.yandex.net/dns-query",
+          "domains": [
+            "domain:ru",
+            "domain:su",
+            "domain:xn--p1ai"
+          ],
+          "skipFallback": true,
+          "queryStrategy": "UseIPv4",
+          "timeoutMs": 3000
+        },
         "1.1.1.1",
         "8.8.8.8"
       ],
@@ -1027,12 +1023,39 @@
             "fingerprint": "firefox",
             "publicKey": "Y_8zRhUBa3u3IpIkQWE0HrT62UMSzSz4D6C20VpVgVg",
             "shortId": "f8beab26"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment"
           }
         }
       },
       {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+          "fragment": {
+            "packets": "1-3",
+            "length": "50-100",
+            "interval": "1-5",
+            "maxSplit": "6"
+          },
+          "noises": [
+            {
+              "type": "rand",
+              "packet": "50-150",
+              "delay": "10-30"
+            }
+          ]
+        }
+      },
+      {
         "tag": "direct",
-        "protocol": "freedom"
+        "protocol": "freedom",
+        "settings": {
+          "domainStrategy": "UseIPv4"
+        }
       }
     ],
     "routing": {
