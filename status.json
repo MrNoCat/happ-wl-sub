@@ -1,12 +1,12 @@
 {
-  "updated_at_utc": "2026-12-30T14:06:08Z",
+  "updated_at_utc": "2026-12-30T14:14:42Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
   "limit": 8,
-  "total_parsed": 742,
-  "stage1_working": 5,
-  "stage2_verified": 1,
-  "selected_count": 4,
+  "total_parsed": 748,
+  "stage1_working": 1,
+  "stage2_verified": 0,
+  "selected_count": 2,
   "auto_server_name": "🇪🇺 Auto - Самый быстрый ⚡",
   "sources": {
     "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt": 5,
@@ -18,57 +18,33 @@
     "main/githubmirror/30.txt": 450,
     "source/config/storage.json": 220,
     "/etoneya.su/whitelist": 35,
-    "lte-universal-checked/main/whitelist.txt": 18,
+    "lte-universal-checked/main/whitelist.txt": 24,
     "AetrisVPN-white-list-lite/main/AetrisVPN.txt": 3
   },
   "selected": [
     {
-      "name": "Reality, Смотрим [V.O.I.D]",
-      "host": "185.86.147.85",
-      "port": 9443,
-      "security": "reality",
-      "type": "tcp",
-      "sni": "smotrim.ru",
-      "https_head_med_ms": 76.7,
-      "https_head_min_ms": 74.6,
-      "http_head_min_ms": null,
-      "source": "main/githubmirror/30.txt"
-    },
-    {
-      "name": "🇳🇱 AetrisVPN",
+      "name": "🇷🇺 AetrisVPN",
       "host": "welcome.klikvps.ru",
       "port": 443,
       "security": "reality",
       "type": "tcp",
       "sni": "welcome.klikvps.ru",
-      "https_head_med_ms": 68.7,
-      "https_head_min_ms": 67.8,
+      "https_head_med_ms": 63.2,
+      "https_head_min_ms": 63.0,
       "http_head_min_ms": null,
       "source": "flaafix/AetrisVPN-black-list"
     },
     {
-      "name": "🇫🇷 AetrisVPN",
-      "host": "3.164.159.128",
-      "port": 443,
-      "security": "tls",
-      "type": "xhttp",
-      "sni": "cf15.gedipo.cyou",
-      "https_head_med_ms": 85.4,
-      "https_head_min_ms": 84.7,
-      "http_head_min_ms": null,
-      "source": "flaafix/AetrisVPN-black-list"
-    },
-    {
-      "name": "🇬🇧 United Kingdom, London | 🌐 | [BL]",
-      "host": "gdd-uk.ok-habits.xyz",
+      "name": "🇪🇺 AetrisVPN",
+      "host": "tg.riotvpn.eu",
       "port": 443,
       "security": "reality",
       "type": "tcp",
-      "sni": "1.1.1.1",
-      "https_head_med_ms": 146.7,
-      "https_head_min_ms": 85.0,
+      "sni": "lk.vkimages.io",
+      "https_head_med_ms": 79.1,
+      "https_head_min_ms": 78.0,
       "http_head_min_ms": null,
-      "source": "igareck/BLACK_VLESS_RUS.txt"
+      "source": "flaafix/AetrisVPN-black-list"
     }
   ]
 }
