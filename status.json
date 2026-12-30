@@ -1,10 +1,10 @@
 {
-  "updated_at_utc": "2026-12-30T04:38:07Z",
+  "updated_at_utc": "2026-12-30T04:42:37Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
   "limit": 8,
-  "total_parsed": 62,
-  "stage1_working": 31,
+  "total_parsed": 65,
+  "stage1_working": 28,
   "stage2_verified": 8,
   "selected_count": 5,
   "auto_server_name": "🇪🇺 Auto - Самый быстрый ⚡",
@@ -13,22 +13,10 @@
     "wl/main/vless_universal.txt": 12,
     "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt": 15,
     "vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt": 0,
-    "main/githubmirror/30.txt": 15,
+    "main/githubmirror/30.txt": 18,
     "main/githubmirror/ru-whitelist.txt": -1
   },
   "selected": [
-    {
-      "name": "🇫🇮 Finland | [*CIDR] VK",
-      "host": "finland.bridge.daugava-analytics.com",
-      "port": 443,
-      "security": "reality",
-      "type": "raw",
-      "sni": "finland.daugava-analytics.com",
-      "https_head_med_ms": 183.0,
-      "https_head_min_ms": 177.0,
-      "http_head_min_ms": null,
-      "source": "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt"
-    },
     {
       "name": "🇳🇱 The Netherlands | 🌐 | [*CIDR]",
       "host": "edge.shadowshine.cc",
@@ -36,34 +24,46 @@
       "security": "tls",
       "type": "raw",
       "sni": "ne.shadownet.pro",
-      "https_head_med_ms": 184.0,
-      "https_head_min_ms": 183.5,
+      "https_head_med_ms": 202.4,
+      "https_head_min_ms": 202.1,
       "http_head_min_ms": null,
       "source": "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt"
     },
     {
-      "name": "🇬🇧 [WL/AI] Сервер 86",
-      "host": "82.202.182.60",
+      "name": "🇫🇮 Finland | [*CIDR] VK",
+      "host": "finland.bridge.daugava-analytics.com",
       "port": 443,
       "security": "reality",
-      "type": "grpc",
-      "sni": "api-03.cloudcdn.pw",
-      "https_head_med_ms": 185.9,
-      "https_head_min_ms": 185.3,
+      "type": "raw",
+      "sni": "finland.daugava-analytics.com",
+      "https_head_med_ms": 206.6,
+      "https_head_min_ms": 202.6,
       "http_head_min_ms": null,
-      "source": "main/githubmirror/30.txt"
+      "source": "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt"
     },
     {
-      "name": "🇫🇷 [WL/AI] Сервер 90",
-      "host": "82.202.182.48",
+      "name": "🇬🇧 United Kingdom — #17",
+      "host": "82.202.176.140",
+      "port": 443,
+      "security": "reality",
+      "type": "raw",
+      "sni": "api-01.cloudcdn.pw",
+      "https_head_med_ms": 222.9,
+      "https_head_min_ms": 222.9,
+      "http_head_min_ms": null,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
+      "name": "🇫🇷 France — #11",
+      "host": "82.202.177.155",
       "port": 443,
       "security": "reality",
       "type": "grpc",
-      "sni": "api-07.maxcdn.lc",
-      "https_head_med_ms": 215.5,
-      "https_head_min_ms": 201.7,
+      "sni": "api-01.maxcdn.lc",
+      "https_head_med_ms": 241.9,
+      "https_head_min_ms": 234.1,
       "http_head_min_ms": null,
-      "source": "main/githubmirror/30.txt"
+      "source": "wl/main/vless_universal.txt"
     },
     {
       "name": "🇮🇱 Israel | [*CIDR] YA",
@@ -72,8 +72,8 @@
       "security": "reality",
       "type": "tcp",
       "sni": "max.ru",
-      "https_head_med_ms": 245.9,
-      "https_head_min_ms": 245.6,
+      "https_head_med_ms": 268.5,
+      "https_head_min_ms": 267.5,
       "http_head_min_ms": null,
       "source": "main/githubmirror/30.txt"
     }
