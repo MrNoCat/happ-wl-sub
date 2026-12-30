@@ -1283,15 +1283,17 @@ def fill_from_ru_checked_reality(
         f"Filling up to {limit} unique countries (need_required={need_required}) from Russia-proven Tier-2 sources...",
         flush=True,
     )
-    nodes: list[dict] = []
+    seed_nodes: list[dict] = []
     seen_u: set[str] = set()
-    # Re-test previously live servers from existing sub.txt so healthy nodes never flicker out on transient jitter
+    # Always re-benchmark previously live servers sequentially in Stage 2 so healthy nodes never drop on parallel Stage-1 bursts
     for s_uri in (seed_uris or []):
         parsed = parse_vless(s_uri, flat_vless=flat_vless, require_wl_tag=False)
         if parsed and parsed["base_uri"] not in seen_u:
             seen_u.add(parsed["base_uri"])
             parsed["source"] = "previous-live"
-            nodes.append(parsed)
+            parsed["screen_https_ms"] = 1.0
+            seed_nodes.append(parsed)
+    nodes: list[dict] = []
     for src_label, src_url, cap in TIER2_REALITY_SOURCES:
         try:
             text = fetch_text(src_url, timeout=15)
@@ -1315,13 +1317,14 @@ def fill_from_ru_checked_reality(
     if not nodes:
         return existing_selected
 
-    working: list[dict] = []
-    for bi, i in enumerate(range(0, len(nodes), 60)):
+    working: list[dict] = list(seed_nodes)
+    # Use smaller batches (30) in Tier-2 so parallel TLS handshakes do not trigger ISP/TSPU burst drops
+    for bi, i in enumerate(range(0, len(nodes), 30)):
         working.extend(
             run_xray_screen_batch(
                 xray_exe,
-                nodes[i : i + 60],
-                base_port=24500 + (bi % 5) * 100,
+                nodes[i : i + 30],
+                base_port=24500 + (bi % 8) * 60,
                 timeout=4.2,
                 bind_interface=bind_interface,
             )
