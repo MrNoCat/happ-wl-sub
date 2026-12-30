@@ -2,8 +2,3 @@ xray_bin/
 __pycache__/
 *.pyc
 *.tmp
-.state/
-sources.local.txt
-.ruff_cache/
-*.pem
-*.key

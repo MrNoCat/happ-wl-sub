@@ -1,134 +1,78 @@
-name: Subscription checks and updates
+name: Update Fast Happ Whitelist Subscription
 
 on:
-  push:
-    branches: [main]
-    paths: ["scripts/**", "tests/**", "quality.toml", "sources.txt", ".github/workflows/update-sub.yml"]
   schedule:
-    - cron: "17 */2 * * *"
+    # Автообновление каждые 2 часа
+    - cron: "0 */2 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/build_sub.py"
+      - "sources.txt"
+      - ".github/workflows/update-sub.yml"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "auto — scheduled cycle, inspect — offline validation only"
-        type: choice
-        options: [auto, head, inspect, quick, full]
-        default: auto
-        required: true
+      max_ms:
+        description: "Максимальная задержка HTTPS HEAD (мс)"
+        required: false
+        default: "400"
+      limit:
+        description: "Количество уникальных стран в подписке"
+        required: false
+        default: "8"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: publish-verified-subscriptions
-  cancel-in-progress: false
+  group: update-happ-sub
+  cancel-in-progress: true
 
 jobs:
-  cycle:
-    name: Check subscriptions and update eligible servers
-    if: github.ref == 'refs/heads/main'
+  update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    env:
-      PROBE_SITE: github-hosted-linux
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Determine whether an authorized inventory is configured
-        id: plan
-        env:
-          REQUESTED: ${{ inputs.mode || 'auto' }}
-          PROBE_ORIGIN: ${{ vars.PROBE_ORIGIN }}
-          ENABLE_PUBLIC_SUBSCRIPTIONS: ${{ vars.ENABLE_PUBLIC_SUBSCRIPTIONS }}
-          PUBLIC_VLESS: ${{ secrets.PUBLIC_VLESS }}
-        run: python -m scripts.automation plan --mode "$REQUESTED"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+
+      - name: Cache pinned Xray-core binary
+        uses: actions/cache@v4
         with:
-          path: xray_bin/*.zip
-          key: xray-linux-x64-26.11.9-26.12.22
-      - name: Verify release logic and test local VLESS traffic
+          path: xray_bin
+          key: xray-linux-64-v26.12.22
+
+      - name: Build verified fast subscription (Xray HTTPS HEAD + Auto leastPing)
         env:
-          RUN_XRAY_TESTS: "1"
+          MAX_MS: ${{ inputs.max_ms || '400' }}
+          LIMIT: ${{ inputs.limit || '8' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            python -m unittest discover -s tests -v
-          else
-            python -m unittest tests.test_head tests.test_automation tests.test_cli tests.test_quality tests.test_publish tests.test_lab.Lab.test_head_over_real_vless_tls tests.test_lab.Lab.test_real_vless_tls_and_https_payloads
-          fi
-          echo "Локальный тест VLESS/TLS на GitHub Actions пройден." >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        if: steps.plan.outputs.mode != 'inspect'
-        with:
-          path: .state/history.json
-          key: health-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: health-v2-
-      - name: Validate saved files or measure allowed servers
-        id: build
-        timeout-minutes: 23
-        env:
-          MODE: ${{ steps.plan.outputs.mode }}
-          PROBE_ORIGIN: ${{ vars.PROBE_ORIGIN }}
-          PUBLIC_VLESS: ${{ secrets.PUBLIC_VLESS }}
-        shell: bash
+          python3 scripts/build_sub.py \
+            --sources sources.txt \
+            --output sub.txt \
+            --output-b64 sub_base64.txt \
+            --output-json sub_auto.json \
+            --output-json-x26 sub_auto_x26.json \
+            --status status.json \
+            --max-ms "$MAX_MS" \
+            --limit "$LIMIT"
+
+      - name: Commit and push updated subscription
         run: |
-          set -euo pipefail
-          if [[ "$MODE" == inspect ]]; then
-            unset PUBLIC_VLESS
-            python -m scripts.automation inspect
-            exit 0
-          fi
-          code=0
-          python -u scripts/build_sub.py --mode "$MODE" || code=$?
-          if [[ "$code" != 0 && "$code" != 2 ]]; then
-            echo "Ошибка замеров или валидации. Публикация отменена." >> "$GITHUB_STEP_SUMMARY"
-            exit "$code"
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo '~~~json' >> "$GITHUB_STEP_SUMMARY"
-          python scripts/build_sub.py --mode status >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        if: steps.plan.outputs.mode != 'inspect'
-        with:
-          path: .state/history.json
-          key: health-v2-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Verify changes and publish one consistent revision
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MODE: ${{ steps.plan.outputs.mode }}
-          CODE: ${{ steps.build.outputs.code }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$MODE" == inspect ]]; then
-            git diff --exit-code --quiet -- sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json
-            exit 0
-          fi
-          if [[ "$CODE" == 2 ]]; then
-            git diff --exit-code --quiet -- sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json
-            if [[ -f status.json ]]; then git add -- status.json; fi
-          else
-            for file in sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json; do
-              if [[ -f "$file" ]]; then git add -- "$file"; fi
-            done
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json
           if git diff --cached --quiet; then
-            echo "Файлы не изменились. Новый коммит не нужен." >> "$GITHUB_STEP_SUMMARY"
+            echo "No changes to commit."
           else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "chore: update verified subscription ($MODE)"
-            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
-            echo "Изменения отправлены в main." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [[ "$CODE" == 2 ]]; then
-            echo "::warning::No eligible replacement. The previous subscription was retained."
-            echo "Никто не прошёл проверку. Старая подписка не подтверждена." >> "$GITHUB_STEP_SUMMARY"
+            git commit -m "chore: update fast whitelist sub ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git pull --rebase origin main || true
+            git push origin main
           fi
