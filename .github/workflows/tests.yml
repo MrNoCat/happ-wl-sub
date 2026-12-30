@@ -1,0 +1,29 @@
+name: Subscription regression tests
+
+on:
+  pull_request:
+    paths: ["scripts/**", "tests/**", "quality.toml", "sources.txt", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: xray_bin/*.zip
+          key: xray-linux-x64-26.11.9-26.12.22
+      - name: Test release, local VLESS and HTTPS
+        env:
+          RUN_XRAY_TESTS: "1"
+        run: python -m unittest discover -s tests -v

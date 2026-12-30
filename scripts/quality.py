@@ -91,6 +91,18 @@ def health(s):
     }
 
 
+def reachable(row, p):
+    """A spare outside the published set cannot make the active subscription healthy."""
+    return (
+        row["success"] >= p.min_success
+        and row["reconnect_success"] >= p.min_success
+        and row["latency_ms"] is not None
+        and row["latency_ms"] <= p.max_ms
+        and row["jitter_ms"] is not None
+        and row["jitter_ms"] <= p.max_jitter
+    )
+
+
 def evaluate(s, p, prior=()):
     row = health(s)
     down, up = valid(s.down), valid(s.up)

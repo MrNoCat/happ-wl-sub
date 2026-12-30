@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from . import xray
-from .quality import Sample, health
+from .quality import Sample, health, reachable
 
 logger = logging.getLogger(__name__)
 
@@ -136,15 +136,7 @@ def measure(nodes, exe, p, origin, quick=False, context=None):
         for key, s in result.items():
             r = health(s)
             logger.info("%s HTTPS %d/%d", key, r["successes"], r["attempts"])
-            if (
-                quick
-                or r["success"] < p.min_success
-                or r["reconnect_success"] < p.min_success
-                or r["latency_ms"] is None
-                or r["latency_ms"] > p.max_ms
-                or r["jitter_ms"] is None
-                or r["jitter_ms"] > p.max_jitter
-            ):
+            if quick or not reachable(r, p):
                 continue
             for _ in range(p.rounds):
                 for values, size, upload in (

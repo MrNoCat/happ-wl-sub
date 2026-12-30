@@ -58,6 +58,13 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.status()["selected_count"], 1)
         self.assertNotIn(b"#Berlin", self.bundle()["sub.txt"])
 
+    def test_quick_does_not_report_success_for_dead_subscription_with_unpublished_spare(self):
+        self.update([(self.a, self.good)])
+        offline = Sample([None] * 3, [None] * 3, [], [])
+        online = Sample([150] * 3, [100] * 3, [], [])
+        self.assertEqual(self.update([(self.a, offline), (self.b, online)], True), 2)
+        self.assertEqual(self.status()["verification_state"], "degraded")
+
     def test_retention_and_staleness(self):
         self.update([(self.a, self.good)])
         before = self.bundle()

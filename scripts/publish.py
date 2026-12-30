@@ -12,7 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .profiles import FORMATS, check, encode, render, validate
-from .quality import evaluate, health, rank
+from .quality import evaluate, health, rank, reachable
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,10 @@ def lock(root):
 
 def hashes(files):
     return {f: sha256(data).hexdigest() for f, data in files.items()}
+
+
+def inventory_id(nodes):
+    return sha256(encode(sorted((k, node.name) for k, node in nodes.items()))).hexdigest()
 
 
 def inspect_bundle(bundle):
@@ -237,13 +241,8 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
     incumbent = [r["id"] for r in previous.get("selected", [])]
     chosen = [] if quick else rank(rows, incumbent, p)
     if not chosen:
+        online = all(k in rows and reachable(rows[k], p) for k in incumbent)
         if previous:
-            online = all(
-                k in rows
-                and rows[k]["success"] >= p.min_success
-                and rows[k]["reconnect_success"] >= p.min_success
-                for k in incumbent
-            )
             previous["stale"] = expired(previous, now)
             if not quick:
                 previous["verification_state"] = "retained"
@@ -255,7 +254,7 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
         logger.info(
             "No subscription changes. Last full verification %s", previous.get("last_success_utc")
         )
-        if quick and any(r["success"] >= p.min_success for r in rows.values()):
+        if quick and online and any(reachable(r, p) for r in rows.values()):
             return 0
         return 2
 
@@ -269,6 +268,7 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
     # on material changes or immediately when recovering from a degraded state.
     if (
         previous.get("sha256") == hashes(files)
+        and previous.get("inventory_id") == inventory_id(nodes)
         and previous.get("policy") == asdict(p)
         and previous["verification_state"] == "verified"
         and not previous["stale"]
@@ -284,6 +284,7 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
         "stale": False,
         "verification_state": "verified",
         "probe_origin": origin,
+        "inventory_id": inventory_id(nodes),
         "policy": asdict(p),
         "sha256": hashes(files),
         "tested_count": len(rows),

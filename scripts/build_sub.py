@@ -15,7 +15,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import benchmark, publish, xray
+from scripts import automation, benchmark, publish, xray
 from scripts.profiles import FORMATS, inventory, origin_url
 from scripts.quality import Policy
 
@@ -38,10 +38,13 @@ def summary(root):
     output["stale"] = publish.expired(report, now()) or report.get("stale", True)
     history = root / ".state/history.json"
     if history.exists():
-        saved = json.loads(history.read_bytes())
-        records = saved["nodes"].values()
-        output["last_verified_utc"] = saved.get("last_verified_utc")
-        output["last_check_utc"] = max((r[-1]["at"] for r in records if r), default=None)
+        try:
+            saved = json.loads(history.read_bytes())
+            records = saved["nodes"].values()
+            output["last_verified_utc"] = saved.get("last_verified_utc")
+            output["last_check_utc"] = max((r[-1]["at"] for r in records if r), default=None)
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError):
+            output["history_warning"] = "invalid_cache"
     print(json.dumps(output, ensure_ascii=False, indent=2))
 
 
@@ -67,25 +70,38 @@ def run(args):
             path = args.sources or root / "sources.txt"
             raw = path.read_text(encoding="utf-8-sig")
         nodes = inventory(raw)
-        quick = args.mode == "quick"
         with (args.config or root / "quality.toml").open("rb") as fp:
             policy = Policy(**tomllib.load(fp))
-        if args.mode == "full":
-            policy.check_budget(len(nodes))
-        logger.info("Mode %s, authorized unique endpoints %d", args.mode, len(nodes))
-        with xray.cores(cache, quick) as binaries:
+        mode = (
+            automation.cycle_mode(root, nodes, policy, origin, now())
+            if args.mode == "auto"
+            else args.mode
+        )
 
-            def verify(files):
-                xray.verify(files, binaries)
+        def execute(selected):
+            quick = selected == "quick"
+            if selected == "full":
+                policy.check_budget(len(nodes))
+            logger.info("Mode %s, authorized unique endpoints %d", selected, len(nodes))
+            with xray.cores(cache, quick) as binaries:
 
-            if args.mode == "rollback":
-                publish.rollback(root, set(nodes), origin, now(), verify)
-                summary(root)
-                return 0
-            samples = benchmark.measure(nodes, binaries[True], policy, origin, quick)
-            result = publish.finish(root, nodes, samples, policy, origin, now(), quick, verify)
-            summary(root)
-            return result
+                def verify(files):
+                    xray.verify(files, binaries)
+
+                if selected == "rollback":
+                    publish.rollback(root, set(nodes), origin, now(), verify)
+                    return 0
+                samples = benchmark.measure(nodes, binaries[True], policy, origin, quick)
+                return publish.finish(root, nodes, samples, policy, origin, now(), quick, verify)
+
+        result = execute(mode)
+        if args.mode == "auto" and mode == "quick" and result == 2:
+            logger.warning("Published set degraded. Rechecking all approved candidates now.")
+            mode = "full"
+            result = execute(mode)
+        print(f"mode={mode}")
+        summary(root)
+        return result
 
 
 def cancel(*_):
@@ -95,7 +111,7 @@ def cancel(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--mode", choices=("quick", "full", "check", "rollback", "status"), default="full"
+        "--mode", choices=("auto", "quick", "full", "check", "rollback", "status"), default="full"
     )
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--sources", type=Path, help="File of approved VLESS URIs")

@@ -44,3 +44,27 @@ class CLI(unittest.TestCase):
             result = self.run_cli("--root", d, "--mode", "status")
             self.assertEqual(result.returncode, 0)
             self.assertIn(b"stale", result.stdout)
+
+    def test_auto_requires_authorized_inventory_before_network(self):
+        with tempfile.TemporaryDirectory() as d:
+            result = self.run_cli(
+                "--root",
+                d,
+                "--mode",
+                "auto",
+                "--config",
+                "quality.toml",
+                PROBE_ORIGIN="https://probe.example.org",
+                PUBLIC_VLESS="https://not-approved.example.org/feed",
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse((Path(d) / "xray_bin").exists())
+
+    def test_status_tolerates_broken_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / ".state"
+            cache.mkdir()
+            (cache / "history.json").write_text("truncated")
+            result = self.run_cli("--root", d, "--mode", "status")
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(b"stale", result.stdout)

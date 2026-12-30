@@ -1,5 +1,11 @@
 {
   "verification_state": "legacy_unverified",
+  "sha256": {
+    "sub.txt": "cc730f4e143b094768fccf6ec42bbf22906388afb40ec55719c5872dbb915da5",
+    "sub_base64.txt": "3133e1bd78d511b58bf6ed50ba5e982dcce61ea13c6c1b7749c4f658d82f569a",
+    "sub_auto.json": "335be7f2f9a8a9e3b62cf72a489fca328806cffd6a09617b849b8c46ed4af557",
+    "sub_auto_x26.json": "f5aa139e29622169d366834ae0fb5298effb3cd0522a593ba145c1d26f5b8a77"
+  },
   "last_success_utc": null,
   "stale": true,
   "updated_at_utc": "2026-12-30T06:28:55Z",
