@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import publish, xray
-from .profiles import FORMATS, check, origin_url
+from .profiles import FORMATS, LIBRESPEED, check, origin_url
 
 
 def plan(root, requested, env):
@@ -30,9 +30,7 @@ def plan(root, requested, env):
         raise ValueError("PUBLIC_VLESS requires explicit ENABLE_PUBLIC_SUBSCRIPTIONS=true")
     if not (listed or private):
         raise ValueError("No approved profiles in sources.txt or PUBLIC_VLESS")
-    if not origin:
-        raise ValueError("Set PROBE_ORIGIN to your measurement service")
-    origin_url(origin)
+    origin_url(origin or LIBRESPEED)
     return requested
 
 
@@ -100,12 +98,44 @@ def note(text):
             print(text, file=output)
 
 
+def diagnostics(history):
+    """Only print measurements from the latest series. Never include a URI or a name."""
+    latest = [rows[-1] for rows in history["nodes"].values() if rows]
+    stamp = max(row["at"] for row in latest)
+
+    def value(number):
+        return "—" if number is None else f"{number:.1f}"
+
+    for index, row in enumerate((r for r in latest if r["at"] == stamp), 1):
+        text = (
+            f"№{index} HTTPS {row['successes']}/{row['attempts']}, "
+            f"задержка {value(row['latency_ms'])} мс, jitter {value(row['jitter_ms'])} мс"
+        )
+        if row["mode"] == "full":
+            if row["download_min"] is not None or row["upload_min"] is not None:
+                text += (
+                    f", мин. ↓{value(row['download_min'])} ↑{value(row['upload_min'])} Мбит/с, "
+                    f"CV {row['transfer_cv']:.2f}"
+                )
+            reasons = row["rejected"]
+            if not row["transfer_rounds"] and not row["transfer_errors"]:
+                reasons = [r for r in reasons if r not in ("download", "upload")]
+            text += ", отклонён (" + ", ".join(reasons) + ")" if reasons else ", прошёл"
+        yield text
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("plan", "inspect"))
+    parser.add_argument("command", choices=("plan", "inspect", "report"))
     parser.add_argument("--mode", choices=("auto", "quick", "full", "inspect"), default="auto")
     args = parser.parse_args()
     root = Path.cwd()
+    if args.command == "report":
+        history = json.loads((root / ".state/history.json").read_bytes())
+        lines = list(diagnostics(history))
+        note("### Последняя серия измерений\n\n" + "\n".join(f"- {line}" for line in lines))
+        print("::notice::" + " | ".join(lines))
+        return
     if args.command == "plan":
         mode = plan(root, args.mode, os.environ)
         if path := os.getenv("GITHUB_OUTPUT"):
@@ -114,8 +144,8 @@ def main():
         if mode == "inspect":
             note(
                 "### Проверка без публикации\n\nВнешние VPN-серверы не опрашиваются. "
-                "Для автоматического выпуска нужны разрешённые URI в \x60sources.txt\x60 и переменная "
-                "\x60PROBE_ORIGIN\x60. Инструкция в README.md, раздел 6."
+                "Для автоматического выпуска добавьте разрешённые URI в \x60sources.txt\x60. "
+                "Инструкция в README.md, раздел 6."
             )
         else:
             note(f"### Проверка разрешённых серверов ({mode})")

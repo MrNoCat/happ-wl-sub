@@ -60,7 +60,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             python -m unittest discover -s tests -v
           else
-            python -m unittest tests.test_automation tests.test_cli tests.test_quality tests.test_publish tests.test_lab.Lab.test_real_vless_tls_and_https_payloads
+            python -m unittest tests.test_automation tests.test_cli tests.test_quality tests.test_publish tests.test_librespeed tests.test_lab.Lab.test_real_vless_tls_and_https_payloads
           fi
           echo "Локальный тест VLESS/TLS на GitHub Actions пройден." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -91,6 +91,7 @@ jobs:
             exit "$code"
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          python -m scripts.automation report
           echo '~~~json' >> "$GITHUB_STEP_SUMMARY"
           python scripts/build_sub.py --mode status >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
@@ -124,11 +125,11 @@ jobs:
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "chore: update verified subscription ($MODE)"
+            git commit -m "chore: refresh subscription and health report ($MODE)"
             git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
             echo "Изменения отправлены в main." >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ "$CODE" == 2 ]]; then
-            echo "::error::Verification failed. Existing subscription retained."
-            exit 1
+            echo "::warning::Нет подходящей замены. Сохранена прежняя подписка."
+            echo "Никто не прошёл все проверки. Прежняя подписка сохранена без подтверждения её качества." >> "$GITHUB_STEP_SUMMARY"
           fi

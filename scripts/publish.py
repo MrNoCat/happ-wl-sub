@@ -226,6 +226,32 @@ def record(root, samples, p, origin, now, quick):
     return rows, history
 
 
+def report_no_match(root, current, previous, rows, policy, now):
+    """Keep the saved release intact. Report a changed rejection count only once."""
+    if not previous:
+        if set(current) != set(PUBLIC):
+            return
+        try:
+            previous = json.loads(current[STATUS])
+        except ValueError:
+            return
+        if (
+            not isinstance(previous, dict)
+            or previous.get("verification_state") != "legacy_unverified"
+            or previous.get("sha256") != hashes({f: current[f] for f in FORMATS})
+        ):
+            return
+    counts = {
+        "tested_count": len(rows),
+        "reachable_count": sum(reachable(r, policy) for r in rows.values()),
+        "qualified_count": 0,
+    }
+    if previous.get("no_match") != counts:
+        previous["no_match"] = counts
+        previous["no_match_since_utc"] = stamp(now)
+    atomic(root / STATUS, encode(previous))
+
+
 def finish(root, nodes, samples, p, origin, now, quick, verify):
     check(nodes and nodes.keys() == samples.keys())
     rows, history = record(root, samples, p, origin, now, quick)
@@ -250,7 +276,10 @@ def finish(root, nodes, samples, p, origin, now, quick, verify):
                 previous["verification_state"] = "degraded"
             elif online and previous["verification_state"] == "degraded":
                 previous["verification_state"] = "verified"
-            atomic(root / STATUS, encode(previous))
+            if quick:
+                atomic(root / STATUS, encode(previous))
+        if not quick:
+            report_no_match(root, current, previous, rows, p, now)
         logger.info(
             "No subscription changes. Last full verification %s", previous.get("last_success_utc")
         )

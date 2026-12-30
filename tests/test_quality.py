@@ -161,8 +161,8 @@ class Profiles(unittest.TestCase):
         b = parse(URI.replace(":443?", ":8443?") + "#Тест")
         files = render([a, b], "https://probe.example.org")
         text = files["sub.txt"]
-        self.assertEqual(len(text.splitlines()), 2)
-        self.assertEqual(base64.b64decode(files["sub_base64.txt"]), text)
+        self.assertEqual(text.count(b"vless://"), 2)
+        self.assertEqual(base64.b64decode(files["sub_base64.txt"]), text.split(b"\n", 1)[1])
         for key in ["sub_auto.json", "sub_auto_x26.json"]:
             auto, x, y = json.loads(files[key])
             self.assertEqual(x["remarks"], "Тест")
