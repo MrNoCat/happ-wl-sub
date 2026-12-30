@@ -42,8 +42,10 @@ import zipfile
 
 PROFILE_TITLE = "m3owmeres ⚡Антизаглушка"
 AUTO_REMARK = "🇪🇺 Auto - Самый быстрый ⚡"
+PINNED_XRAY_VERSION = "v26.12.22"
 PREFERRED_COUNTRIES = ["NL", "DE", "EE", "CH", "TR", "FI", "PL"]
 EXCLUDED_COUNTRIES = {"RU"}
+MAX_SOURCE_BYTES = 5 * 1024 * 1024
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
 GSTATIC_URL = f"https://{GSTATIC_HOST}{GSTATIC_PATH}"
@@ -114,6 +116,36 @@ def flag_to_iso(flag: str) -> str:
     return "".join(chr(ord(c) - 0x1F1E6 + ord("A")) for c in flag)
 
 
+COUNTRY_NAME_KEYWORDS: list[tuple[str, str]] = [
+    ("netherlands", "NL"), ("нидерланд", "NL"), ("holland", "NL"), ("amsterdam", "NL"),
+    ("germany", "DE"), ("герман", "DE"), ("frankfurt", "DE"), ("berlin", "DE"),
+    ("estonia", "EE"), ("эстон", "EE"), ("tallinn", "EE"),
+    ("switzerland", "CH"), ("швейцар", "CH"), ("zurich", "CH"),
+    ("turkey", "TR"), ("турц", "TR"), ("istanbul", "TR"),
+    ("finland", "FI"), ("финлянд", "FI"), ("helsinki", "FI"),
+    ("poland", "PL"), ("польш", "PL"), ("warsaw", "PL"),
+    ("france", "FR"), ("франц", "FR"), ("paris", "FR"),
+    ("sweden", "SE"), ("швец", "SE"), ("stockholm", "SE"),
+    ("norway", "NO"), ("норвег", "NO"), ("oslo", "NO"),
+    ("united kingdom", "GB"), ("великобрит", "GB"), ("london", "GB"),
+    ("latvia", "LV"), ("латв", "LV"), ("riga", "LV"),
+    ("lithuania", "LT"), ("литв", "LT"),
+    ("austria", "AT"), ("австр", "AT"), ("vienna", "AT"),
+    ("czech", "CZ"), ("чех", "CZ"), ("prague", "CZ"),
+    ("israel", "IL"), ("израил", "IL"),
+    ("united arab emirates", "AE"), ("dubai", "AE"), ("оаэ", "AE"),
+    ("italy", "IT"), ("итал", "IT"),
+    ("spain", "ES"), ("испан", "ES"),
+    ("bulgaria", "BG"), ("болгар", "BG"),
+    ("romania", "RO"), ("румын", "RO"),
+    ("canada", "CA"), ("канад", "CA"),
+    ("united states", "US"), ("сша", "US"),
+    ("singapore", "SG"), ("сингапур", "SG"),
+    ("japan", "JP"), ("япон", "JP"),
+    ("russia", "RU"), ("росси", "RU"),
+]
+
+
 def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
     """Return (iso_code, '<flag_emoji> <CountryName>') so Happ renders the circular flag icon cleanly."""
     flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_name or "")
@@ -124,6 +156,13 @@ def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
         non_ru = [c for c in isos if c != "RU"]
         chosen_iso = non_ru[0] if non_ru else isos[0]
 
+    if not chosen_iso and raw_name:
+        low = raw_name.lower()
+        for kw, iso in COUNTRY_NAME_KEYWORDS:
+            if kw in low:
+                chosen_iso = iso
+                break
+
     geo_country_name: str | None = None
     if not chosen_iso:
         try:
@@ -132,8 +171,8 @@ def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
                 f"http://ip-api.com/json/{ip_str}?fields=countryCode,country",
                 headers={"User-Agent": "happ-wl-sub/2.0"},
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                data = json.loads(resp.read(8192).decode("utf-8", errors="ignore"))
                 if data.get("countryCode"):
                     chosen_iso = str(data["countryCode"]).upper()
                     geo_country_name = data.get("country")
@@ -152,12 +191,13 @@ def select_diverse_nodes(
     limit: int,
     preferred_countries: list[str],
     excluded_countries: set[str],
+    unique_countries: bool = True,
 ) -> list[dict]:
     """
     Pick up to `limit` verified servers strictly <= max_ms (excluding RU exits):
       Pass 1: fastest server per preferred country (NL, DE, EE, CH, TR, FI, PL)
       Pass 2: fastest server per any other distinct foreign country
-      Pass 3: fill remaining slots with fastest remaining servers (preferred countries first)
+      Pass 3 (only if unique_countries=False): fill remaining slots with duplicate countries
     Finally sort selected servers by median HTTPS HEAD ascending so proxy-1 is the fastest.
     """
     pool = [
@@ -191,22 +231,23 @@ def select_diverse_nodes(
             used_ids.add(idx)
             used_countries.add(iso)
 
-    # Pass 3a: fill remaining slots preferring PREFERRED_COUNTRIES
-    pref_set = set(preferred_countries)
-    for idx, n in enumerate(pool):
-        if len(selected) >= limit:
-            break
-        if idx not in used_ids and n.get("country_iso") in pref_set:
-            selected.append(n)
-            used_ids.add(idx)
+    if not unique_countries:
+        # Pass 3a: fill remaining slots preferring PREFERRED_COUNTRIES
+        pref_set = set(preferred_countries)
+        for idx, n in enumerate(pool):
+            if len(selected) >= limit:
+                break
+            if idx not in used_ids and n.get("country_iso") in pref_set:
+                selected.append(n)
+                used_ids.add(idx)
 
-    # Pass 3b: fill any remaining slots with fastest remaining foreign servers
-    for idx, n in enumerate(pool):
-        if len(selected) >= limit:
-            break
-        if idx not in used_ids:
-            selected.append(n)
-            used_ids.add(idx)
+        # Pass 3b: fill any remaining slots with fastest remaining foreign servers
+        for idx, n in enumerate(pool):
+            if len(selected) >= limit:
+                break
+            if idx not in used_ids:
+                selected.append(n)
+                used_ids.add(idx)
 
     selected.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
     return selected
@@ -237,27 +278,31 @@ def ensure_xray(explicit_path: str | None = None) -> str:
     else:
         raise RuntimeError(f"Unsupported OS: {system}/{arch}")
 
-    print(f"Downloading latest XTLS/Xray-core ({asset_name})...", flush=True)
-    req = urllib.request.Request(
-        "https://api.github.com/repos/XTLS/Xray-core/releases/latest",
-        headers={"User-Agent": "happ-wl-sub/2.0"},
-    )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        rel = json.loads(resp.read().decode("utf-8"))
-
-    download_url = None
-    for a in rel.get("assets", []):
-        if a.get("name") == asset_name:
-            download_url = a.get("browser_download_url")
-            break
-    if not download_url:
-        raise RuntimeError(f"Could not find asset {asset_name} in Xray-core release")
+    # Download pinned XTLS/Xray-core directly without hitting rate-limited api.github.com
+    download_url = f"https://github.com/XTLS/Xray-core/releases/download/{PINNED_XRAY_VERSION}/{asset_name}"
+    print(f"Downloading XTLS/Xray-core {PINNED_XRAY_VERSION} ({asset_name})...", flush=True)
 
     os.makedirs("xray_bin", exist_ok=True)
     zip_path = os.path.join("xray_bin", asset_name)
-    req_dl = urllib.request.Request(download_url, headers={"User-Agent": "happ-wl-sub/2.0"})
-    with urllib.request.urlopen(req_dl, timeout=60) as r, open(zip_path, "wb") as out:
-        shutil.copyfileobj(r, out)
+    headers = {"User-Agent": "happ-wl-sub/2.0"}
+    gh_token = os.environ.get("GITHUB_TOKEN")
+    if gh_token:
+        headers["Authorization"] = f"Bearer {gh_token}"
+
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            req_dl = urllib.request.Request(download_url, headers=headers)
+            with urllib.request.urlopen(req_dl, timeout=60) as r, open(zip_path, "wb") as out:
+                shutil.copyfileobj(r, out)
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            print(f"Xray download attempt {attempt}/3 failed: {e}", flush=True)
+            time.sleep(2 * attempt)
+    if last_err is not None:
+        raise RuntimeError(f"Failed to download Xray-core after 3 attempts: {last_err}")
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         zf.extractall("xray_bin")
@@ -285,9 +330,21 @@ def detect_xray_flat_vless(xray_exe: str) -> bool:
 
 
 def fetch_text(url: str, timeout: int = 15) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read().decode("utf-8", errors="ignore").strip()
+    last_err = None
+    raw = ""
+    for attempt in range(1, 3):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read(MAX_SOURCE_BYTES).decode("utf-8", errors="ignore").strip()
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(1.5)
+    if last_err is not None:
+        raise last_err
     if "://" not in raw:
         try:
             padded = raw + "=" * (-len(raw) % 4)
@@ -619,20 +676,21 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
             p = base_port + idx
             https_times = []
             for _ in range(3):
-                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=2.5)
-                if dt is None:
-                    break
-                https_times.append(dt)
-            if len(https_times) < 3:
+                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=3.0)
+                if dt is not None:
+                    https_times.append(dt)
+            if len(https_times) < 2:
                 continue
 
             http_dt, _ = proxy_head_http(p, CF_HOST, CF_PATH, timeout=2.0)
 
             https_times.sort()
+            med = https_times[1] if len(https_times) == 3 else round((https_times[0] + https_times[1]) / 2.0, 1)
             item = {k: v for k, v in node.items() if k != "outbound"}
-            item["https_head_med"] = https_times[1]
+            item["https_head_med"] = med
             item["https_head_min"] = https_times[0]
             item["http_head_min"] = http_dt
+            item["https_ok"] = f"{len(https_times)}/3"
             verified.append(item)
 
         verified.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
@@ -799,11 +857,13 @@ def main():
     parser.add_argument("--max-ms", type=float, default=400.0, help="Maximum median HTTPS HEAD latency in ms")
     parser.add_argument("--fallback-max-ms", type=float, default=700.0, help="Fallback max ms if 0 nodes pass --max-ms; 0 disables fallback")
     parser.add_argument("--limit", type=int, default=8, help="Maximum number of distinct servers in subscription")
-    parser.add_argument("--batch-size", type=int, default=80, help="Xray batch size for initial screening")
+    parser.add_argument("--batch-size", type=int, default=60, help="Xray batch size for initial screening")
     parser.add_argument("--xray", default=None, help="Explicit path to xray binary")
+    parser.add_argument("--allow-duplicate-countries", action="store_true", default=False, help="Allow multiple servers from the same country")
     parser.add_argument("--preserve-on-empty", action="store_true", default=True, help="Keep existing files if 0 nodes qualify")
     args = parser.parse_args()
 
+    socket.setdefaulttimeout(6.0)
     xray_exe = ensure_xray(args.xray)
     flat_vless = detect_xray_flat_vless(xray_exe)
     print(f"Using Xray: {xray_exe} (flat_vless={flat_vless})", flush=True)
@@ -838,7 +898,7 @@ def main():
     for i in range(0, len(all_nodes), args.batch_size):
         batch = all_nodes[i : i + args.batch_size]
         t0 = time.perf_counter()
-        res = run_xray_screen_batch(xray_exe, batch, base_port=24000, timeout=3.0)
+        res = run_xray_screen_batch(xray_exe, batch, base_port=24000, timeout=4.2)
         working.extend(res)
         print(f"Batch {i // args.batch_size + 1}/{total_batches}: {len(res)}/{len(batch)} HTTPS HEAD 204 ({time.perf_counter() - t0:.1f}s)", flush=True)
 
@@ -853,7 +913,7 @@ def main():
         if hp not in seen_hp_stage2:
             seen_hp_stage2.add(hp)
             stage2_candidates.append(n)
-        if len(stage2_candidates) >= 60:
+        if len(stage2_candidates) >= 80:
             break
 
     print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} distinct servers...", flush=True)
@@ -865,10 +925,15 @@ def main():
         n["country_iso"] = iso
         n["display_label"] = label
 
+    unique_countries = not args.allow_duplicate_countries
     used_fallback = False
-    selected = select_diverse_nodes(verified, args.max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES)
+    selected = select_diverse_nodes(
+        verified, args.max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES, unique_countries=unique_countries
+    )
     if not selected and args.fallback_max_ms > args.max_ms:
-        selected = select_diverse_nodes(verified, args.fallback_max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES)
+        selected = select_diverse_nodes(
+            verified, args.fallback_max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES, unique_countries=unique_countries
+        )
         if selected:
             used_fallback = True
 
@@ -923,11 +988,31 @@ def main():
 
     # 1 & 2. Happ JSON Array subscriptions with real dynamic "🇪🇺 Auto - Самый быстрый ⚡" (leastPing) FIRST
     json_vnext = build_happ_json_subscription(selected, labels, flat_vless=False)
+    json_x26 = build_happ_json_subscription(selected, labels, flat_vless=True)
+
+    # Self-test generated Auto config against local Xray binary before overwriting live subscription files
+    check_list = json_x26 if flat_vless else json_vnext
+    for idx_c, cfg_item in enumerate(check_list):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+            json.dump(cfg_item, tf)
+            tmp_cfg = tf.name
+        try:
+            res_test = subprocess.run([xray_exe, "run", "-test", "-c", tmp_cfg], capture_output=True, text=True, timeout=10)
+            if res_test.returncode != 0:
+                print(f"ERROR: Self-test failed for entry {idx_c} ({cfg_item.get('remarks')}): {res_test.stdout[:300]}", flush=True)
+                print("Preserving existing live subscription files.", flush=True)
+                return
+        finally:
+            try:
+                os.remove(tmp_cfg)
+            except Exception:
+                pass
+    print(f"Self-test OK: {len(check_list)}/{len(check_list)} configs validated by Xray.", flush=True)
+
     with open(args.output_json, "w", encoding="utf-8", newline="\n") as f:
         json.dump(json_vnext, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
-    json_x26 = build_happ_json_subscription(selected, labels, flat_vless=True)
     with open(args.output_json_x26, "w", encoding="utf-8", newline="\n") as f:
         json.dump(json_x26, f, ensure_ascii=False, indent=2)
         f.write("\n")

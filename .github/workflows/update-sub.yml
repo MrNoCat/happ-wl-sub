@@ -11,7 +11,7 @@ on:
         required: false
         default: "400"
       limit:
-        description: "Количество уникальных антизаглушек в подписке"
+        description: "Количество уникальных стран в подписке"
         required: false
         default: "8"
 
@@ -25,6 +25,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,10 +35,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache pinned Xray-core binary
+        uses: actions/cache@v4
+        with:
+          path: xray_bin
+          key: xray-linux-64-v26.12.22
+
       - name: Build verified fast subscription (Xray HTTPS HEAD + Auto leastPing)
         env:
           MAX_MS: ${{ inputs.max_ms || '400' }}
           LIMIT: ${{ inputs.limit || '8' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 scripts/build_sub.py \
             --sources sources.txt \
@@ -58,5 +66,6 @@ jobs:
             echo "No changes to commit."
           else
             git commit -m "chore: update fast whitelist sub ($(date -u '+%Y-%m-%d %H:%M UTC'))"
-            git push
+            git pull --rebase origin main || true
+            git push origin main
           fi
