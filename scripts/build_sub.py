@@ -42,6 +42,8 @@ import zipfile
 
 PROFILE_TITLE = "m3owmeres ⚡Антизаглушка"
 AUTO_REMARK = "🇪🇺 Auto - Самый быстрый ⚡"
+PREFERRED_COUNTRIES = ["NL", "DE", "EE", "CH", "TR", "FI", "PL"]
+EXCLUDED_COUNTRIES = {"RU"}
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
 GSTATIC_URL = f"https://{GSTATIC_HOST}{GSTATIC_PATH}"
@@ -112,8 +114,8 @@ def flag_to_iso(flag: str) -> str:
     return "".join(chr(ord(c) - 0x1F1E6 + ord("A")) for c in flag)
 
 
-def extract_country_label(raw_name: str, host: str) -> str:
-    """Return ONLY '<flag_emoji> <CountryName>' so Happ renders the circular flag icon cleanly."""
+def resolve_country(raw_name: str, host: str) -> tuple[str, str]:
+    """Return (iso_code, '<flag_emoji> <CountryName>') so Happ renders the circular flag icon cleanly."""
     flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_name or "")
     chosen_iso: str | None = None
     if flags:
@@ -124,7 +126,6 @@ def extract_country_label(raw_name: str, host: str) -> str:
 
     geo_country_name: str | None = None
     if not chosen_iso:
-        # Fallback: GeoIP lookup on host/IP
         try:
             ip_str = socket.gethostbyname(host)
             req = urllib.request.Request(
@@ -141,8 +142,74 @@ def extract_country_label(raw_name: str, host: str) -> str:
 
     if chosen_iso:
         name = COUNTRY_NAMES.get(chosen_iso) or geo_country_name or chosen_iso
-        return f"{iso_to_flag(chosen_iso)} {name}"
-    return "🇪🇺 Europe"
+        return chosen_iso, f"{iso_to_flag(chosen_iso)} {name}"
+    return "EU", "🇪🇺 Europe"
+
+
+def select_diverse_nodes(
+    verified: list[dict],
+    max_ms: float,
+    limit: int,
+    preferred_countries: list[str],
+    excluded_countries: set[str],
+) -> list[dict]:
+    """
+    Pick up to `limit` verified servers strictly <= max_ms (excluding RU exits):
+      Pass 1: fastest server per preferred country (NL, DE, EE, CH, TR, FI, PL)
+      Pass 2: fastest server per any other distinct foreign country
+      Pass 3: fill remaining slots with fastest remaining servers (preferred countries first)
+    Finally sort selected servers by median HTTPS HEAD ascending so proxy-1 is the fastest.
+    """
+    pool = [
+        n for n in verified
+        if n["https_head_med"] <= max_ms and n.get("country_iso") not in excluded_countries
+    ]
+    pool.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
+
+    selected: list[dict] = []
+    used_ids: set[int] = set()
+    used_countries: set[str] = set()
+
+    # Pass 1: one fastest node per preferred country
+    for iso in preferred_countries:
+        if len(selected) >= limit:
+            break
+        for idx, n in enumerate(pool):
+            if idx not in used_ids and n.get("country_iso") == iso:
+                selected.append(n)
+                used_ids.add(idx)
+                used_countries.add(iso)
+                break
+
+    # Pass 2: one fastest node per other distinct foreign country
+    for idx, n in enumerate(pool):
+        if len(selected) >= limit:
+            break
+        iso = n.get("country_iso", "")
+        if idx not in used_ids and iso not in used_countries:
+            selected.append(n)
+            used_ids.add(idx)
+            used_countries.add(iso)
+
+    # Pass 3a: fill remaining slots preferring PREFERRED_COUNTRIES
+    pref_set = set(preferred_countries)
+    for idx, n in enumerate(pool):
+        if len(selected) >= limit:
+            break
+        if idx not in used_ids and n.get("country_iso") in pref_set:
+            selected.append(n)
+            used_ids.add(idx)
+
+    # Pass 3b: fill any remaining slots with fastest remaining foreign servers
+    for idx, n in enumerate(pool):
+        if len(selected) >= limit:
+            break
+        if idx not in used_ids:
+            selected.append(n)
+            used_ids.add(idx)
+
+    selected.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
+    return selected
 
 
 def ensure_xray(explicit_path: str | None = None) -> str:
@@ -786,26 +853,32 @@ def main():
         if hp not in seen_hp_stage2:
             seen_hp_stage2.add(hp)
             stage2_candidates.append(n)
-        if len(stage2_candidates) >= 40:
+        if len(stage2_candidates) >= 60:
             break
 
     print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} distinct servers...", flush=True)
     verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000)
 
+    # Resolve country ISO + clean flag label for every verified node before country-diverse selection
+    for n in verified:
+        iso, label = resolve_country(n["name"], n["host"])
+        n["country_iso"] = iso
+        n["display_label"] = label
+
     used_fallback = False
-    selected = [n for n in verified if n["https_head_med"] <= args.max_ms][: args.limit]
+    selected = select_diverse_nodes(verified, args.max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES)
     if not selected and args.fallback_max_ms > args.max_ms:
-        selected = [n for n in verified if n["https_head_med"] <= args.fallback_max_ms][: args.limit]
+        selected = select_diverse_nodes(verified, args.fallback_max_ms, args.limit, PREFERRED_COUNTRIES, EXCLUDED_COUNTRIES)
         if selected:
             used_fallback = True
 
     mode_str = f"fallback <= {args.fallback_max_ms:.0f}ms" if used_fallback else f"strict <= {args.max_ms:.0f}ms"
-    print(f"\nVerified total: {len(verified)} | Selected ({mode_str}): {len(selected)}/{args.limit}", flush=True)
+    print(f"\nVerified total: {len(verified)} | Selected ({mode_str}, country-diverse, no RU): {len(selected)}/{args.limit}", flush=True)
     for idx, n in enumerate(selected, 1):
         http_s = f"{n['http_head_min']:.1f}ms" if n["http_head_min"] is not None else "n/a"
         print(
-            f"  #{idx} | HTTPS HEAD={n['https_head_med']:.1f}ms (min={n['https_head_min']:.1f}ms) | "
-            f"HTTP HEAD={http_s} | {n['security']}/{n['type']} | {n['host']}:{n['port']} | {n['name']}",
+            f"  #{idx} | {n['display_label']:18s} | HTTPS HEAD={n['https_head_med']:.1f}ms (min={n['https_head_min']:.1f}ms) | "
+            f"HTTP HEAD={http_s} | {n['security']}/{n['type']} | {n['host']}:{n['port']}",
             flush=True,
         )
 
@@ -845,8 +918,8 @@ def main():
         print(f"WARNING: 0 nodes qualified. Preserving existing subscription files.", flush=True)
         return
 
-    # Build clean labels: ONLY country flag (first, for Happ icon) + country name
-    labels: list[str] = [extract_country_label(n["name"], n["host"]) for n in selected]
+    # Clean labels already resolved: ONLY country flag (first, for Happ icon) + country name
+    labels: list[str] = [n["display_label"] for n in selected]
 
     # 1 & 2. Happ JSON Array subscriptions with real dynamic "🇪🇺 Auto - Самый быстрый ⚡" (leastPing) FIRST
     json_vnext = build_happ_json_subscription(selected, labels, flat_vless=False)
