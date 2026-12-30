@@ -1292,8 +1292,9 @@ def fill_from_ru_checked_reality(
         result.append(n)
         used_countries.add(iso)
 
-    # Sort purely by fastest HTTPS HEAD so Auto (proxy-1 / line 1 of sub.txt) is always the fastest server
-    result.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
+    # Keep true RU-whitelist relays first (so Auto / proxy-1 is always a true WL relay working in RU),
+    # then sort each tier purely by fastest HTTPS HEAD <= 400ms
+    result.sort(key=lambda x: (0 if x.get("is_wl", True) else 1, x["https_head_med"], x["https_head_min"]))
     return result
 
 
@@ -1541,12 +1542,13 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
-    # Use #ping-type: tcp so Happ pings servers directly bypassing VPN (no n/a while VPN is active),
-    # while build_sub.py still verifies real HTTPS HEAD <= 400ms on the backend before publishing.
     header_lines = [
         f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
-        "#ping-type: tcp",
+        "#ping-type: proxy-head",
+        "#proxy-ping-mode: keepalive",
+        "#proxy-ping-timeout: 10",
+        f"#check-url-via-proxy: {GSTATIC_URL}",
         "#ping-result: time",
         "#subscription-ping-onopen-enabled: 1",
         "#fragmentation-enable: false",
