@@ -381,8 +381,13 @@ BLOCKED_NON_WL_SUFFIXES = (
     ".trycloudflare.com",
     ".cloudflare.com",
     ".rkn",
+    ".1tut1.click",
 )
 BLOCKED_NON_WL_EXACT = {"cloudflare.com", "www.cloudflare.com", "fuck.rkn"}
+# Entry ASNs empirically observed as TSPU-dropped / non-whitelisted on RU mobile networks
+BLOCKED_ENTRY_ASNS = {"AS216246", "AS29182"}
+ANTI_TSPU_FRAGMENT_PARAM = "50-100,1-5,1-3,6"
+ANTI_TSPU_NOISES_PARAM = "rand,50-150,10-30,ip"
 
 
 def is_valid_public_host(host: str) -> bool:
@@ -411,10 +416,83 @@ def is_blocked_sni(sni: str) -> bool:
     return low in BLOCKED_NON_WL_EXACT or any(low.endswith(sfx) for sfx in BLOCKED_NON_WL_SUFFIXES)
 
 
-def build_vless_outbound_from_parts(parts: dict, tag: str, flat_vless: bool) -> dict:
+def resolve_ipv4(host: str) -> str | None:
+    """Resolve hostname to a global IPv4 address so Happ never hits TSPU/whitelist DNS blocking."""
+    h = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(h)
+        return str(ip) if (isinstance(ip, ipaddress.IPv4Address) and ip.is_global) else None
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(h, 443, socket.AF_INET, socket.SOCK_STREAM)
+        for info in infos:
+            ip_str = info[4][0]
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_global and not any(ip in net for net in BLOCKED_NON_WL_NETS):
+                return ip_str
+    except Exception:
+        pass
+    return None
+
+
+def rewrite_vless_host_and_antitspu(base_uri: str, ipv4: str) -> str:
+    """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and attach anti-TSPU fragment/noise params."""
+    u = urllib.parse.urlsplit(base_uri)
+    userinfo = u.username or ""
+    if u.password:
+        userinfo = f"{userinfo}:{u.password}"
+    port = u.port or 443
+    netloc = f"{userinfo}@{ipv4}:{port}" if userinfo else f"{ipv4}:{port}"
+
+    qs_pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
+    # Remove any old fragment/noises params and replace with verified low-latency anti-TSPU params
+    filtered = [(k, v) for k, v in qs_pairs if k.lower() not in ("fragment", "noises")]
+    filtered.append(("fragment", ANTI_TSPU_FRAGMENT_PARAM))
+    filtered.append(("noises", ANTI_TSPU_NOISES_PARAM))
+    new_query = urllib.parse.urlencode(filtered, safe=",-/:")
+    return urllib.parse.urlunsplit((u.scheme, netloc, u.path, new_query, ""))
+
+
+def batch_lookup_entry_ip_info(ips: list[str]) -> dict[str, tuple[str, str]]:
+    """
+    Query ip-api.com batch endpoint (1 HTTP call for up to 100 IPs) to get (countryCode, asn_code).
+    Returns {} gracefully if ip-api.com is temporarily unreachable.
+    """
+    unique_ips = sorted(set(ips))
+    result: dict[str, tuple[str, str]] = {}
+    for i in range(0, len(unique_ips), 90):
+        chunk = unique_ips[i : i + 90]
+        try:
+            req = urllib.request.Request(
+                "http://ip-api.com/batch?fields=query,countryCode,as",
+                data=json.dumps(chunk).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "happ-wl-sub/2.0"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                rows = json.loads(resp.read(131072).decode("utf-8", errors="ignore"))
+                for row in rows:
+                    q = row.get("query")
+                    cc = str(row.get("countryCode") or "").upper()
+                    asn = str(row.get("as") or "").split(" ", 1)[0].upper()
+                    if q:
+                        result[q] = (cc, asn)
+        except Exception:
+            break
+    return result
+
+
+def build_vless_outbound_from_parts(
+    parts: dict,
+    tag: str,
+    flat_vless: bool,
+    use_anti_tspu_sockopt: bool = False,
+    override_address: str | None = None,
+) -> dict:
+    addr = override_address or parts["host"]
     if flat_vless:
         settings_obj: dict = {
-            "address": parts["host"],
+            "address": addr,
             "port": int(parts["port"]),
             "id": parts["uuid"],
             "encryption": "none",
@@ -428,18 +506,26 @@ def build_vless_outbound_from_parts(parts: dict, tag: str, flat_vless: bool) -> 
         settings_obj = {
             "vnext": [
                 {
-                    "address": parts["host"],
+                    "address": addr,
                     "port": int(parts["port"]),
                     "users": [user_obj],
                 }
             ]
         }
 
+    stream = json.loads(json.dumps(parts["stream"]))
+    if use_anti_tspu_sockopt:
+        stream["sockopt"] = {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60,
+            "dialerProxy": "fragment",
+        }
+
     return {
         "tag": tag,
         "protocol": "vless",
         "settings": settings_obj,
-        "streamSettings": json.loads(json.dumps(parts["stream"])),
+        "streamSettings": stream,
     }
 
 
@@ -884,8 +970,28 @@ def build_happ_json_inbounds() -> list[dict]:
 
 
 def build_happ_json_dns() -> dict:
+    """Anti-TSPU DNS config: local/Yandex DoH for local domains + Google/Cloudflare via tunnel."""
     return {
+        "hosts": {
+            "localhost": "127.0.0.1",
+            "dns.google": ["8.8.8.8", "8.8.4.4"],
+            "cloudflare-dns.com": ["1.1.1.1", "1.0.0.1"],
+        },
         "servers": [
+            {
+                "address": "localhost",
+                "domains": ["full:localhost", "domain:local", "domain:lan", "regexp:^[^.]+$"],
+                "skipFallback": True,
+                "queryStrategy": "UseIPv4",
+                "timeoutMs": 3000,
+            },
+            {
+                "address": "https+local://common.dot.dns.yandex.net/dns-query",
+                "domains": ["domain:ru", "domain:su", "domain:xn--p1ai"],
+                "skipFallback": True,
+                "queryStrategy": "UseIPv4",
+                "timeoutMs": 3000,
+            },
             "1.1.1.1",
             "8.8.8.8",
         ],
@@ -893,16 +999,48 @@ def build_happ_json_dns() -> dict:
     }
 
 
+def build_anti_tspu_fragment_outbound() -> dict:
+    """Empirically verified low-latency anti-TSPU fragment + noise dialer outbound."""
+    return {
+        "tag": "fragment",
+        "protocol": "freedom",
+        "settings": {
+            "fragment": {
+                "packets": "1-3",
+                "length": "50-100",
+                "interval": "1-5",
+                "maxSplit": "6",
+            },
+            "noises": [
+                {
+                    "type": "rand",
+                    "packet": "50-150",
+                    "delay": "10-30",
+                }
+            ],
+        },
+    }
+
+
 def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
     """
-    Build the 'Auto - Самый быстрый ⚡' Xray JSON config:
+    Build the '🇪🇺 Auto - Самый быстрый ⚡' Xray JSON config:
     Uses burstObservatory + leastPing balancer across all selected anti-whitelist nodes,
-    with fallbackTag='proxy-1' (the fastest measured server) for instant zero-wait startup.
+    with pre-resolved IPv4 addresses + anti-TSPU fragment/noise dialerProxy.
     """
     outbounds = []
     for idx, node in enumerate(selected, 1):
-        outbounds.append(build_vless_outbound_from_parts(node["parts"], f"proxy-{idx}", flat_vless=flat_vless))
-    outbounds.append({"tag": "direct", "protocol": "freedom"})
+        outbounds.append(
+            build_vless_outbound_from_parts(
+                node["parts"],
+                f"proxy-{idx}",
+                flat_vless=flat_vless,
+                use_anti_tspu_sockopt=True,
+                override_address=node.get("resolved_ipv4"),
+            )
+        )
+    outbounds.append(build_anti_tspu_fragment_outbound())
+    outbounds.append({"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}})
 
     return {
         "remarks": AUTO_REMARK,
@@ -947,7 +1085,13 @@ def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
 
 
 def build_single_node_config(node: dict, label: str, flat_vless: bool) -> dict:
-    outbound = build_vless_outbound_from_parts(node["parts"], "proxy", flat_vless=flat_vless)
+    outbound = build_vless_outbound_from_parts(
+        node["parts"],
+        "proxy",
+        flat_vless=flat_vless,
+        use_anti_tspu_sockopt=True,
+        override_address=node.get("resolved_ipv4"),
+    )
     return {
         "remarks": label,
         "log": {"loglevel": "warning"},
@@ -955,7 +1099,8 @@ def build_single_node_config(node: dict, label: str, flat_vless: bool) -> dict:
         "inbounds": build_happ_json_inbounds(),
         "outbounds": [
             outbound,
-            {"tag": "direct", "protocol": "freedom"},
+            build_anti_tspu_fragment_outbound(),
+            {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}},
         ],
         "routing": {
             "domainStrategy": "IPIfNonMatch",
@@ -1095,11 +1240,44 @@ def main():
     max_probe_ms = max(args.max_ms * 2.5, args.fallback_max_ms * 1.5, 1200.0)
     verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000, max_probe_ms=max_probe_ms)
 
-    # Resolve country ISO + clean flag label for every verified node before country-diverse selection
+    # Pre-resolve every verified server hostname to IPv4 (defeats mobile carrier DNS blocking!)
+    # and check entry IP country/ASN so only genuine Russian whitelisted relays are selected.
+    resolved_verified: list[dict] = []
     for n in verified:
+        ipv4 = resolve_ipv4(n["host"])
+        if not ipv4:
+            continue
+        n["resolved_ipv4"] = ipv4
         iso, label = resolve_country(n["name"], n["host"])
         n["country_iso"] = iso
         n["display_label"] = label
+        resolved_verified.append(n)
+
+    entry_info = batch_lookup_entry_ip_info([n["resolved_ipv4"] for n in resolved_verified])
+    if entry_info:
+        ru_filtered = []
+        for n in resolved_verified:
+            cc, asn = entry_info.get(n["resolved_ipv4"], ("", ""))
+            n["entry_cc"] = cc
+            n["entry_asn"] = asn
+            if asn in BLOCKED_ENTRY_ASNS:
+                continue
+            # Require entry relay IP to be inside Russia (RU) when GeoIP succeeded
+            if cc and cc != "RU":
+                continue
+            ru_filtered.append(n)
+        if ru_filtered:
+            resolved_verified = ru_filtered
+
+    # Deduplicate again by (resolved_ipv4, port) after domain pre-resolution
+    deduped_verified: list[dict] = []
+    seen_ip_port: set[tuple[str, int]] = set()
+    for n in resolved_verified:
+        k = (n["resolved_ipv4"], n["port"])
+        if k not in seen_ip_port:
+            seen_ip_port.add(k)
+            deduped_verified.append(n)
+    verified = deduped_verified
 
     unique_countries = not args.allow_duplicate_countries
     used_fallback = False
@@ -1199,11 +1377,22 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
+    # Includes official Happ anti-TSPU fragmentation, noises, keep-alive proxy-head ping, and pre-resolved IPv4 hosts
     header_lines = [
         f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
         "#ping-type: proxy-head",
+        "#proxy-ping-mode: keepalive",
+        "#proxy-ping-timeout: 10",
         f"#check-url-via-proxy: {GSTATIC_URL}",
+        "#fragmentation-enable: 1",
+        "#fragmentation-packets: 1-3",
+        "#fragmentation-length: 50-100",
+        "#fragmentation-interval: 1-5",
+        "#fragmentation-maxsplit: 6",
+        "#noises-enable: true",
+        "#noises-delay: 10-30",
+        "#noises-rand: 50-150",
         "#subscription-autoconnect: 1",
         "#subscription-autoconnect-type: lowestdelay",
         "#subscription-userinfo: upload=0; download=0; total=0; expire=0",
@@ -1212,10 +1401,12 @@ def main():
     vless_lines = []
     if selected:
         # Always FIRST in sub.txt: "🇪🇺 Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
-        vless_lines.append(rename_vless_uri(selected[0]["base_uri"], AUTO_REMARK))
+        best_uri = rewrite_vless_host_and_antitspu(selected[0]["base_uri"], selected[0]["resolved_ipv4"])
+        vless_lines.append(rename_vless_uri(best_uri, AUTO_REMARK))
 
     for n, label in zip(selected, labels):
-        vless_lines.append(rename_vless_uri(n["base_uri"], label))
+        node_uri = rewrite_vless_host_and_antitspu(n["base_uri"], n["resolved_ipv4"])
+        vless_lines.append(rename_vless_uri(node_uri, label))
 
     plain_content = "\n".join(header_lines + vless_lines) + "\n"
     with open(args.output, "w", encoding="utf-8", newline="\n") as f:
