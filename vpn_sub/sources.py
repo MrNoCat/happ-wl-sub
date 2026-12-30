@@ -21,6 +21,7 @@ from .models import ServerNode
 from .parsers import deduplicate_nodes, parse_proxy_uri
 from .security import (
     DomainRateLimiter,
+    SafeRedirectHandler,
     build_strict_tls_context,
     mask_secrets,
     validate_source_url,
@@ -119,7 +120,10 @@ class SourceFetcher:
         self.db = db
         self.limiter = DomainRateLimiter(cfg.concurrency.max_requests_per_host_sec)
         self.tls_ctx = build_strict_tls_context()
-        handlers: list[Any] = [urllib.request.HTTPSHandler(context=self.tls_ctx)]
+        handlers: list[Any] = [
+            SafeRedirectHandler(),
+            urllib.request.HTTPSHandler(context=self.tls_ctx),
+        ]
         if proxy_url:
             handlers.insert(0, urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
         self.opener = urllib.request.build_opener(*handlers)

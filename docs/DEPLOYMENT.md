@@ -5,26 +5,30 @@
 ## Архитектура
 
 ```text
-sources.txt + config/private_sources.local.json (HTTPS/SSRF/RateLimit/ETag cache)
+sources.txt (только GPL-3.0) + config/private_sources.local.json (HTTPS/SSRF/SafeRedirectHandler/ETag)
         │
         ▼
-vpn_sub/parsers.py     — 7 протоколов (VLESS Reality/XTLS/WS/XHTTP, Hysteria2, Trojan TLS, SS AEAD/2022)
-        │                строгая проверка TLS (allowInsecure=false), дедупликация
+vpn_sub/parsers.py      — 7 протоколов (VLESS Reality/XTLS/WS/XHTTP, Hysteria2, Trojan TLS, SS AEAD/2022)
+        │                 строгая проверка TLS (allowInsecure=false), защита от CRLF-инъекций, дедупликация
         ▼
-vpn_sub/prober.py      — адаптивная параллельность (10..45) + Xray с blackhole-блокировкой SSRF
-        │                замер TCP/Connect, TLS, HTTP HEAD, keep-alive стабильности, exit country
+vpn_sub/proc_manager.py — Windows Job Object (KILL_ON_JOB_CLOSE) + ManagedXrayProcess (0 зависших xray.exe)
+        │
         ▼
-vpn_sub/speedtest.py   — ограниченные тесты Download (128 KB), Upload (32 KB), Jitter, потерь
+vpn_sub/prober.py       — адаптивная параллельность (10..45) + Xray с blackhole-блокировкой SSRF
+        │                 раздельный замер Cold (TCP SYN-ACK / TLS / TTFB / Total) и Repeat (5x P50/P95/Max)
+        │                 обязательная проверка фактической exit-геолокации (3 HTTPS GeoIP API)
         ▼
-vpn_sub/state_db.py    — SQLite (WAL + FULL + quick_check + бэкап + восстановление после сбоев)
-        │                5 состояний (Pending/Healthy/Degraded/Unavailable/Quarantine) + гистерезис
-        │                раздельный учёт сетей: home vs lte
+vpn_sub/speedtest.py    — ограниченные тесты Download (128 KB), Upload (32 KB), Jitter, потерь
         ▼
-vpn_sub/scoring.py     — взвешенный Auto-рейтинг (35% latency, 30% stability, 25% speed, 10% history)
-        │                защита от дребезга (+5.0 баллов) + структура стран/протоколов
+vpn_sub/state_db.py     — SQLite (WAL + FULL + quick_check + автомиграция + бэкап + восстановление)
+        │                 5 состояний (Pending/Healthy/Degraded/Unavailable/Quarantine) + гистерезис
+        │                 история доступности за 24ч / 7д / 30д + частота разрывов + home vs lte
         ▼
-vpn_sub/publisher.py   — Happ/Incy compat + `xray run -test` + атомарная публикация 7 фидов (feeds/)
-                         + зеркало в корень (sub.txt, sub_base64.txt, sub_auto_x26.json, sub_auto.json)
+vpn_sub/scoring.py      — взвешенный Auto-рейтинг (35% latency, 30% stability, 25% speed, 10% history)
+        │                 степень достоверности (high/medium/low), жёсткий cap при нехватке данных
+        ▼
+vpn_sub/publisher.py    — Happ/Incy compat + `xray run -test` + атомарная публикация 7 фидов (feeds/)
+                          + SHA-256 целостность (`manifest.json`, `feeds/checksums.sha256`) + leak-аудит
 ```
 
 ## 1. Локальный запуск на Windows (текущая схема)
@@ -79,8 +83,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now vpn-sub.service
 ```
 
-## 5. Запуск автоматического аудита и тестов
+## 5. Проверка целостности и запуск автоматического аудита
 
 ```bash
+# Проверка SHA-256 всех опубликованных файлов и аудит утечек секретов
+python -m vpn_sub verify-integrity
+
+# Полный набор unit-, security-, regression- и stress/leak-тестов
 python -m unittest discover -s tests -v
 ```

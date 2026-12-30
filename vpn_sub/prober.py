@@ -1,11 +1,10 @@
 """
-Adaptive-concurrency Xray-core prober measuring exact connection breakdown:
-  - DNS resolution availability
-  - TCP / Proxy tunnel connect time (connect_ms)
-  - TLS handshake time with strict cert verification (tls_ms)
-  - HTTP HEAD response time (http_ms)
-  - Total HTTPS HEAD latency & sequential keep-alive stability (stddev, success rate, disconnects)
-  - Real tunnel exit country & entry GeoIP/ASN
+Adaptive-concurrency Xray-core prober (Stage 2 precision upgrade):
+  - Real direct TCP SYN-ACK RTT to proxy endpoint (bypassing VPN TUN via IP_UNICAST_IF on Windows when configured)
+  - Separated cold proxy+TLS handshake (tls_ms), cold TTFB (ttfb_ms), cold HTTP headers (http_ms), cold total (total_https_ms)
+  - Separated repeat (warm keep-alive) HTTPS HEAD statistics: Median (P50), P95, Max, Min, Stddev, Repeat TTFB
+  - Multi-endpoint HTTPS exit geolocation verification (api.country.is -> ipwho.is -> ifconfig.co)
+  - Hardened child process management via ManagedXrayProcess (Windows Job Object + zero orphan guarantee)
   - SSRF blackhole protection inside every Xray benchmark config
 """
 
@@ -13,7 +12,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-import http.client
 import json
 import math
 import os
@@ -23,8 +21,8 @@ import shutil
 import socket
 import ssl
 import stat
+import struct
 import subprocess
-import tempfile
 import time
 import urllib.request
 import zipfile
@@ -33,8 +31,8 @@ from typing import Any
 from .config import AppConfig
 from .models import NetworkType, ProbeResult, ServerNode
 from .parsers import build_xray_outbound
+from .proc_manager import IS_WINDOWS, ManagedXrayProcess, SUBPROCESS_FLAGS
 from .security import (
-    BLOCKED_ENTRY_ASNS,
     SSRF_BLOCK_CIDRS,
     build_strict_tls_context,
     mask_secrets,
@@ -42,9 +40,69 @@ from .security import (
 )
 
 
-SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
+_IF_INDEX_CACHE: dict[str, int | None] = {}
+
+
+def compute_percentile(values: list[float], pct: float) -> float | None:
+    """Compute linear-interpolated percentile (e.g. 50.0 or 95.0) on a non-empty numeric sample."""
+    if not values:
+        return None
+    s = sorted(values)
+    if len(s) == 1:
+        return round(s[0], 1)
+    k = (len(s) - 1) * (pct / 100.0)
+    lo = int(math.floor(k))
+    hi = int(math.ceil(k))
+    if lo == hi:
+        return round(s[lo], 1)
+    return round(s[lo] + (s[hi] - s[lo]) * (k - lo), 1)
+
+
+def _get_windows_interface_index(alias: str | None) -> int | None:
+    if not alias or not IS_WINDOWS:
+        return None
+    if alias in _IF_INDEX_CACHE:
+        return _IF_INDEX_CACHE[alias]
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", f"(Get-NetIPInterface -InterfaceAlias '{alias}' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ifIndex"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            creationflags=SUBPROCESS_FLAGS,
+        )
+        txt = res.stdout.strip().splitlines()[0].strip() if res.stdout.strip() else ""
+        idx = int(txt) if txt.isdigit() else None
+    except Exception:
+        idx = None
+    _IF_INDEX_CACHE[alias] = idx
+    return idx
+
+
+def measure_direct_tcp_rtt(ipv4: str, port: int, timeout: float = 2.5, bind_interface: str | None = None) -> float | None:
+    """Measure real network TCP SYN-ACK RTT directly to the remote VPN server (bypassing VPN TUN via IP_UNICAST_IF)."""
+    if not ipv4:
+        return None
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        if bind_interface and IS_WINDOWS:
+            if_idx = _get_windows_interface_index(bind_interface)
+            if if_idx is not None:
+                # Windows IPPROTO_IP (0), IP_UNICAST_IF (31) takes network-byte-order interface index
+                s.setsockopt(socket.IPPROTO_IP, 31, struct.pack("!I", if_idx))
+        t0 = time.perf_counter()
+        s.connect((ipv4, int(port)))
+        return round((time.perf_counter() - t0) * 1000.0, 1)
+    except Exception:
+        return None
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
 
 
 def ensure_xray_binary(cfg: AppConfig, repo_dir: str = ".") -> str:
@@ -78,7 +136,7 @@ def ensure_xray_binary(cfg: AppConfig, repo_dir: str = ".") -> str:
     os.makedirs(bin_dir, exist_ok=True)
     zip_path = os.path.join(bin_dir, asset)
     ctx = build_strict_tls_context()
-    req = urllib.request.Request(url, headers={"User-Agent": "happ-wl-sub/2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "happ-wl-sub/2.1"})
     with urllib.request.urlopen(req, timeout=60, context=ctx) as resp, open(zip_path, "wb") as out:
         shutil.copyfileobj(resp, out)
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -113,7 +171,7 @@ def _open_proxy_tls_tunnel(
 ) -> tuple[ssl.SSLSocket, float, float]:
     """
     Establish HTTP CONNECT tunnel through local Xray proxy and perform strict TLS handshake.
-    Returns (tls_sock, connect_ms, tls_ms).
+    Returns (tls_sock, local_connect_ms, tunnel_tls_ms).
     """
     t0 = time.perf_counter()
     raw_sock = socket.create_connection(("127.0.0.1", proxy_port), timeout=timeout)
@@ -138,12 +196,12 @@ def _open_proxy_tls_tunnel(
         status_line = header_buf.split(b"\r\n", 1)[0].decode("ascii", errors="ignore")
         if " 200 " not in status_line:
             raise ConnectionError(f"proxy CONNECT rejected: {status_line[:80]}")
-        connect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        local_connect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
         t_tls = time.perf_counter()
         tls_sock = tls_ctx.wrap_socket(raw_sock, server_hostname=target_host)
-        tls_ms = round((time.perf_counter() - t_tls) * 1000.0, 1)
-        return tls_sock, connect_ms, tls_ms
+        tunnel_tls_ms = round((time.perf_counter() - t_tls) * 1000.0, 1)
+        return tls_sock, local_connect_ms, tunnel_tls_ms
     except Exception:
         try:
             raw_sock.close()
@@ -152,8 +210,12 @@ def _open_proxy_tls_tunnel(
         raise
 
 
-def _send_https_head_on_socket(tls_sock: ssl.SSLSocket, host: str, path: str, close: bool = False) -> tuple[int, float]:
-    """Send a single HTTP/1.1 HEAD request over an established TLS socket and measure HTTP response time."""
+def _send_https_head_with_ttfb(tls_sock: ssl.SSLSocket, host: str, path: str, close: bool = False) -> tuple[int, float, float]:
+    """
+    Send HTTP/1.1 HEAD over an established TLS socket and measure BOTH:
+      - ttfb_ms: time from request send to receipt of first response byte
+      - total_http_ms: time from request send to full HTTP header block (\r\n\r\n)
+    """
     conn_hdr = "close" if close else "keep-alive"
     req = (
         f"HEAD {path} HTTP/1.1\r\n"
@@ -163,11 +225,18 @@ def _send_https_head_on_socket(tls_sock: ssl.SSLSocket, host: str, path: str, cl
     ).encode("ascii")
     t0 = time.perf_counter()
     tls_sock.sendall(req)
-    buf = b""
+
+    # First byte -> exact TTFB
+    first = tls_sock.recv(1)
+    if not first:
+        raise ConnectionResetError("unexpected EOF before TTFB")
+    ttfb_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+    buf = first
     while b"\r\n\r\n" not in buf:
         chunk = tls_sock.recv(4096)
         if not chunk:
-            raise ConnectionResetError("unexpected EOF reading HTTPS HEAD response")
+            raise ConnectionResetError("unexpected EOF reading HTTPS HEAD headers")
         buf += chunk
         if len(buf) > 32768:
             break
@@ -175,6 +244,12 @@ def _send_https_head_on_socket(tls_sock: ssl.SSLSocket, host: str, path: str, cl
     first_line = buf.split(b"\r\n", 1)[0].decode("ascii", errors="ignore")
     parts = first_line.split(" ")
     status = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+    return status, ttfb_ms, http_ms
+
+
+def _send_https_head_on_socket(tls_sock: ssl.SSLSocket, host: str, path: str, close: bool = False) -> tuple[int, float]:
+    """Backward-compatible wrapper returning (status, total_http_ms)."""
+    status, _ttfb, http_ms = _send_https_head_with_ttfb(tls_sock, host, path, close=close)
     return status, http_ms
 
 
@@ -205,13 +280,16 @@ def measure_https_head_detailed(
     target_host: str = GSTATIC_HOST,
     target_path: str = GSTATIC_PATH,
     timeout: float = 3.5,
-    sequential_probes: int = 3,
+    sequential_probes: int = 5,
     cold_max_ms: float = 3200.0,
+    direct_tcp_ms: float | None = None,
 ) -> ProbeResult:
     """
-    Execute a full real HTTPS HEAD timing breakdown through the established Xray proxy:
-      1) Warmup CONNECT + strict TLS handshake + HEAD 204 -> connect_ms, tls_ms, http_ms, total_https_ms
-      2) `sequential_probes` sequential keep-alive HTTPS HEAD probes -> median, min, stddev, success rate, disconnects
+    Execute a separated Cold vs Repeat HTTPS HEAD measurement through the established Xray proxy:
+      - Cold phase: direct_tcp_ms (real SYN-ACK to proxy), tls_ms (proxy + target TLS handshake),
+        ttfb_ms (cold TTFB), http_ms (cold response complete), total_https_ms (complete cold duration)
+      - Repeat phase: `sequential_probes` warm keep-alive HTTPS HEAD requests -> P50 (median), P95, Max, Min,
+        Stddev, Repeat TTFB median, success rate %, disconnect count.
     """
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     tls_ctx = build_strict_tls_context()
@@ -219,33 +297,40 @@ def measure_https_head_detailed(
     disconnects = 0
 
     try:
-        tls_sock, connect_ms, tls_ms = _open_proxy_tls_tunnel(proxy_port, target_host, 443, timeout, tls_ctx)
-        status, http_ms = _send_https_head_on_socket(tls_sock, target_host, target_path, close=False)
-        total_ms = round(connect_ms + tls_ms + http_ms, 1)
+        t_cold_start = time.perf_counter()
+        tls_sock, local_conn_ms, tls_ms = _open_proxy_tls_tunnel(proxy_port, target_host, 443, timeout, tls_ctx)
+        status, cold_ttfb_ms, cold_http_ms = _send_https_head_with_ttfb(tls_sock, target_host, target_path, close=False)
+        cold_total_ms = round((time.perf_counter() - t_cold_start) * 1000.0, 1)
+        tcp_ms = direct_tcp_ms if direct_tcp_ms is not None else local_conn_ms
+
         if status not in (200, 204):
             return ProbeResult(
                 server_id=server_id, probe_id=probe_id, network_type=network_type, timestamp_utc=ts,
-                success=False, dns_ok=True, connect_ms=connect_ms, tls_ms=tls_ms, http_ms=http_ms,
-                total_https_ms=total_ms, probes_attempted=1, probes_passed=0, success_rate_pct=0.0,
+                success=False, dns_ok=True, connect_ms=tcp_ms, tls_ms=tls_ms,
+                ttfb_ms=cold_ttfb_ms, http_ms=cold_http_ms, total_https_ms=cold_total_ms,
+                probes_attempted=1, probes_passed=0, success_rate_pct=0.0,
                 http_status=status, error_type="http_error", error_detail=f"unexpected HTTP status {status}",
             )
-        if total_ms > cold_max_ms:
+        if cold_total_ms > cold_max_ms:
             return ProbeResult(
                 server_id=server_id, probe_id=probe_id, network_type=network_type, timestamp_utc=ts,
-                success=False, dns_ok=True, connect_ms=connect_ms, tls_ms=tls_ms, http_ms=http_ms,
-                total_https_ms=total_ms, probes_attempted=1, probes_passed=0, success_rate_pct=0.0,
-                http_status=status, error_type="timeout", error_detail=f"cold handshake {total_ms}ms > {cold_max_ms}ms",
+                success=False, dns_ok=True, connect_ms=tcp_ms, tls_ms=tls_ms,
+                ttfb_ms=cold_ttfb_ms, http_ms=cold_http_ms, total_https_ms=cold_total_ms,
+                probes_attempted=1, probes_passed=0, success_rate_pct=0.0,
+                http_status=status, error_type="timeout", error_detail=f"cold handshake {cold_total_ms}ms > {cold_max_ms}ms",
             )
 
-        ka_samples: list[float] = []
+        ka_totals: list[float] = []
+        ka_ttfbs: list[float] = []
         last_err_type = ""
         last_err_detail = ""
         for i in range(sequential_probes):
             is_last = (i == sequential_probes - 1)
             try:
-                st, dt = _send_https_head_on_socket(tls_sock, target_host, target_path, close=is_last)
+                st, r_ttfb, r_tot = _send_https_head_with_ttfb(tls_sock, target_host, target_path, close=is_last)
                 if st in (200, 204):
-                    ka_samples.append(dt)
+                    ka_totals.append(r_tot)
+                    ka_ttfbs.append(r_ttfb)
                 else:
                     last_err_type = "http_error"
                     last_err_detail = f"probe {i+1} status {st}"
@@ -264,28 +349,34 @@ def measure_https_head_detailed(
                     except Exception:
                         break
 
-        passed = len(ka_samples)
+        passed = len(ka_totals)
         rate = round((passed / max(sequential_probes, 1)) * 100.0, 1)
         if passed == 0:
             return ProbeResult(
                 server_id=server_id, probe_id=probe_id, network_type=network_type, timestamp_utc=ts,
-                success=False, dns_ok=True, connect_ms=connect_ms, tls_ms=tls_ms, http_ms=http_ms,
-                total_https_ms=total_ms, probes_attempted=sequential_probes, probes_passed=0,
-                success_rate_pct=0.0, disconnect_count=disconnects, http_status=status,
+                success=False, dns_ok=True, connect_ms=tcp_ms, tls_ms=tls_ms,
+                ttfb_ms=cold_ttfb_ms, http_ms=cold_http_ms, total_https_ms=cold_total_ms,
+                probes_attempted=sequential_probes, probes_passed=0, success_rate_pct=0.0,
+                disconnect_count=disconnects, http_status=status,
                 error_type=last_err_type or "reset", error_detail=last_err_detail,
             )
 
-        s_sorted = sorted(ka_samples)
-        mid = len(s_sorted) // 2
-        med = s_sorted[mid] if len(s_sorted) % 2 == 1 else round((s_sorted[mid - 1] + s_sorted[mid]) / 2.0, 1)
-        mean_val = sum(ka_samples) / len(ka_samples)
-        stddev = round(math.sqrt(sum((x - mean_val) ** 2 for x in ka_samples) / len(ka_samples)), 2)
+        med = compute_percentile(ka_totals, 50.0)
+        p95 = compute_percentile(ka_totals, 95.0)
+        max_v = round(max(ka_totals), 1)
+        min_v = round(min(ka_totals), 1)
+        ttfb_med = compute_percentile(ka_ttfbs, 50.0)
+        mean_val = sum(ka_totals) / len(ka_totals)
+        stddev = round(math.sqrt(sum((x - mean_val) ** 2 for x in ka_totals) / len(ka_totals)), 2)
 
+        min_required = max(2, int(math.ceil(sequential_probes * 0.6)))
         return ProbeResult(
             server_id=server_id, probe_id=probe_id, network_type=network_type, timestamp_utc=ts,
-            success=(passed >= max(2, sequential_probes - 1)), dns_ok=True,
-            connect_ms=connect_ms, tls_ms=tls_ms, http_ms=http_ms, total_https_ms=total_ms,
-            keepalive_med_ms=med, keepalive_min_ms=s_sorted[0],
+            success=(passed >= min_required), dns_ok=True,
+            connect_ms=tcp_ms, tls_ms=tls_ms, ttfb_ms=cold_ttfb_ms, http_ms=cold_http_ms,
+            total_https_ms=cold_total_ms,
+            keepalive_med_ms=med, keepalive_p95_ms=p95, keepalive_max_ms=max_v, keepalive_min_ms=min_v,
+            repeat_ttfb_med_ms=ttfb_med,
             probes_attempted=sequential_probes, probes_passed=passed, success_rate_pct=rate,
             latency_stddev_ms=stddev, disconnect_count=disconnects, http_status=status,
             error_type=last_err_type if passed < sequential_probes else "",
@@ -294,7 +385,8 @@ def measure_https_head_detailed(
     except Exception as e:
         return ProbeResult(
             server_id=server_id, probe_id=probe_id, network_type=network_type, timestamp_utc=ts,
-            success=False, dns_ok=True, probes_attempted=sequential_probes, probes_passed=0,
+            success=False, dns_ok=True, connect_ms=direct_tcp_ms,
+            probes_attempted=sequential_probes, probes_passed=0,
             success_rate_pct=0.0, disconnect_count=disconnects,
             error_type=_classify_exception(e), error_detail=mask_secrets(str(e))[:160],
         )
@@ -312,7 +404,7 @@ def _quick_https_head_screen(proxy_port: int, target_host: str = GSTATIC_HOST, t
     t0 = time.perf_counter()
     try:
         tls_sock, _, _ = _open_proxy_tls_tunnel(proxy_port, target_host, 443, timeout, tls_ctx)
-        status, _ = _send_https_head_on_socket(tls_sock, target_host, target_path, close=True)
+        status, _, _ = _send_https_head_with_ttfb(tls_sock, target_host, target_path, close=True)
         if status in (200, 204):
             return round((time.perf_counter() - t0) * 1000.0, 1)
         return None
@@ -326,23 +418,73 @@ def _quick_https_head_screen(proxy_port: int, target_host: str = GSTATIC_HOST, t
                 pass
 
 
-def detect_exit_country(proxy_port: int, timeout: float = 2.8) -> str:
-    """Detect true tunnel exit country ISO via HTTPS api.country.is through the local Xray proxy."""
-    try:
-        ctx = build_strict_tls_context()
-        op = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy_port}"}),
-            urllib.request.HTTPSHandler(context=ctx),
-        )
-        req = urllib.request.Request("https://api.country.is/", headers={"User-Agent": "Happ/2.0"})
-        with op.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read(1024).decode("utf-8", errors="ignore"))
-            cc = str(data.get("country") or "").upper()
-            if len(cc) == 2 and cc.isalpha():
-                return cc
-    except Exception:
-        pass
-    return ""
+def detect_exit_country(proxy_port: int, timeout: float = 2.0) -> tuple[str, bool]:
+    """
+    Verify actual tunnel exit country via multiple strict-TLS HTTPS GeoIP endpoints.
+    Returns (iso_code, geo_verified). Never guesses from remarks.
+    """
+    ctx = build_strict_tls_context()
+    op = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy_port}"}),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
+    endpoints = [
+        ("https://api.country.is/", "json", "country"),
+        ("https://www.cloudflare.com/cdn-cgi/trace", "trace", "loc"),
+        ("https://ipwho.is/", "json", "country_code"),
+        ("https://ifconfig.co/country-iso", "text", ""),
+    ]
+    hard_fails = 0
+    for url, kind, field in endpoints:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Happ/2.0"})
+            with op.open(req, timeout=timeout) as resp:
+                raw = resp.read(2048).decode("utf-8", errors="ignore").strip()
+                cc = ""
+                if kind == "json":
+                    data = json.loads(raw)
+                    cc = str(data.get(field) or "").upper()
+                elif kind == "trace":
+                    for line in raw.splitlines():
+                        if line.startswith(f"{field}="):
+                            cc = line.split("=", 1)[1].strip().upper()
+                            break
+                else:
+                    cc = raw.splitlines()[0].strip().upper()
+                if len(cc) == 2 and cc.isalpha():
+                    return cc, True
+        except Exception as e:
+            msg = str(e).lower()
+            if "eof" in msg or "timed out" in msg or "reset" in msg:
+                hard_fails += 1
+                if hard_fails >= 2:
+                    break
+            continue
+    return "", False
+
+
+def verify_real_internet_target(proxy_port: int, timeout: float = 2.5) -> bool:
+    """
+    Secondary real-internet check (YouTube / Wikipedia) to eliminate decoy/paywalled servers
+    that whitelist www.gstatic.com/generate_204 while dropping all real internet traffic.
+    """
+    tls_ctx = build_strict_tls_context()
+    for host, path in (("www.youtube.com", "/generate_204"), ("www.wikipedia.org", "/")):
+        tls_sock = None
+        try:
+            tls_sock, _, _ = _open_proxy_tls_tunnel(proxy_port, host, 443, timeout, tls_ctx)
+            st, _, _ = _send_https_head_with_ttfb(tls_sock, host, path, close=True)
+            if st in (200, 204, 301, 302):
+                return True
+        except Exception:
+            continue
+        finally:
+            if tls_sock is not None:
+                try:
+                    tls_sock.close()
+                except Exception:
+                    pass
+    return False
 
 
 def batch_lookup_entry_geoip(ips: list[str], proxy_url: str | None = None) -> dict[str, tuple[str, str]]:
@@ -359,7 +501,7 @@ def batch_lookup_entry_geoip(ips: list[str], proxy_url: str | None = None) -> di
             req = urllib.request.Request(
                 "http://ip-api.com/batch?fields=query,countryCode,as",
                 data=json.dumps(chunk).encode("utf-8"),
-                headers={"Content-Type": "application/json", "User-Agent": "happ-wl-sub/2.0"},
+                headers={"Content-Type": "application/json", "User-Agent": "happ-wl-sub/2.1"},
             )
             with opener.open(req, timeout=8) as resp:
                 rows = json.loads(resp.read(131072).decode("utf-8", errors="ignore"))
@@ -380,10 +522,7 @@ def build_bench_xray_config(
     flat_schema: bool = True,
     bind_interface: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Build a multi-port Xray benchmark configuration with SSRF internal-network blocking rule
-    so no proxy target can reach localhost, RFC1918, CGNAT, or cloud metadata endpoints.
-    """
+    """Build multi-port Xray benchmark config with mandatory SSRF blackhole protection."""
     inbounds: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"tag": "block", "protocol": "blackhole"}]
     rules: list[dict[str, Any]] = [
@@ -427,7 +566,7 @@ class AdaptiveConcurrency:
 
 
 class XrayProber:
-    """Two-stage adaptive Xray prober (Stage 1 parallel screen + Stage 2 sequential full breakdown)."""
+    """Two-stage adaptive Xray prober using ManagedXrayProcess for zero orphan processes."""
 
     def __init__(self, xray_exe: str, cfg: AppConfig, flat_schema: bool = True):
         self.xray_exe = xray_exe
@@ -443,53 +582,21 @@ class XrayProber:
         if not nodes:
             return [], False
 
-        cfg = build_bench_xray_config(nodes, base_port, flat_schema=self.flat_schema, bind_interface=self.cfg.bind_interface)
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-            json.dump(cfg, tf)
-            cfg_path = tf.name
-        log_path = cfg_path + ".log"
-
-        proc = None
-        log_fh = None
-        try:
-            log_fh = open(log_path, "wb")
-            proc = subprocess.Popen(
-                [self.xray_exe, "run", "-c", cfg_path],
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                creationflags=SUBPROCESS_FLAGS,
-            )
-            started = False
-            for _ in range(35):
-                if proc.poll() is not None:
-                    log_fh.close()
-                    log_fh = None
-                    try:
-                        with open(log_path, "r", encoding="utf-8", errors="ignore") as lf:
-                            out_err = lf.read()
-                    except Exception:
-                        out_err = ""
-                    m = re.search(r"tag out_(\d+)", out_err)
-                    if m and depth < 15:
-                        bad_idx = int(m.group(1))
-                        cleaned = [n for i, n in enumerate(nodes) if i != bad_idx]
-                        res, _ = self._run_screen_chunk(cleaned, base_port, timeout, depth + 1)
-                        return res, True
-                    if len(nodes) > 1 and depth < 8:
-                        mid = len(nodes) // 2
-                        left, _ = self._run_screen_chunk(nodes[:mid], base_port, timeout, depth + 1)
-                        right, _ = self._run_screen_chunk(nodes[mid:], base_port, timeout, depth + 1)
-                        return left + right, True
-                    return [], True
-                try:
-                    s = socket.create_connection(("127.0.0.1", base_port), timeout=0.15)
-                    s.close()
-                    started = True
-                    break
-                except Exception:
-                    time.sleep(0.08)
-
-            if not started:
+        cfg_obj = build_bench_xray_config(nodes, base_port, flat_schema=self.flat_schema, bind_interface=self.cfg.bind_interface)
+        with ManagedXrayProcess(self.xray_exe, cfg_obj, ready_port=base_port, capture_log=True) as mx:
+            if not mx.started:
+                out_err = mx.read_log()
+                m = re.search(r"tag out_(\d+)", out_err)
+                if m and depth < 15:
+                    bad_idx = int(m.group(1))
+                    cleaned = [n for i, n in enumerate(nodes) if i != bad_idx]
+                    res, _ = self._run_screen_chunk(cleaned, base_port, timeout, depth + 1)
+                    return res, True
+                if len(nodes) > 1 and depth < 8:
+                    mid = len(nodes) // 2
+                    left, _ = self._run_screen_chunk(nodes[:mid], base_port, timeout, depth + 1)
+                    right, _ = self._run_screen_chunk(nodes[mid:], base_port, timeout, depth + 1)
+                    return left + right, True
                 return [], True
 
             working: list[tuple[ServerNode, float]] = []
@@ -504,23 +611,6 @@ class XrayProber:
                     if dt is not None:
                         working.append((node, dt))
             return working, False
-        finally:
-            if proc and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except Exception:
-                    proc.kill()
-            if log_fh:
-                try:
-                    log_fh.close()
-                except Exception:
-                    pass
-            for pth in (cfg_path, log_path):
-                try:
-                    os.remove(pth)
-                except Exception:
-                    pass
 
     def screen_candidates(self, nodes: list[ServerNode], timeout: float = 3.8, start_port: int = 24000) -> list[tuple[ServerNode, float]]:
         """Run adaptive-concurrency Stage-1 parallel HTTPS HEAD screening."""
@@ -549,8 +639,12 @@ class XrayProber:
         speed_runner: Any | None = None,
     ) -> tuple[list[ProbeResult], dict[str, Any]]:
         """
-        Stage-2 sequential full breakdown (TCP connect, TLS handshake, HTTP HEAD, keep-alive stability,
-        exit country, and optional bounded speed/jitter test on passing <= max_ms nodes).
+        Stage-2 sequential precision breakdown:
+          - Real direct TCP RTT to proxy endpoint
+          - Cold proxy+TLS, Cold TTFB, Cold HTTP, Cold Total
+          - Repeat (5x) HTTPS HEAD P50/P95/Max/Min/Stddev/TTFB
+          - Mandatory exit geolocation verification on every passing server
+          - Optional bounded download/upload/jitter speedtest
         """
         if not nodes:
             return [], {}
@@ -561,7 +655,6 @@ class XrayProber:
         speed_map: dict[str, Any] = {}
         ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Resolve DNS safely first (SSRF guard + carrier DNS failure telemetry)
         for node in nodes:
             ip = resolve_safe_ipv4(node.host, allow_cloudflare=self.cfg.allow_public_cloudflare_ips)
             if not ip:
@@ -587,31 +680,8 @@ class XrayProber:
         cfg_obj = build_bench_xray_config(
             valid_nodes, base_port, flat_schema=self.flat_schema, bind_interface=self.cfg.bind_interface
         )
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-            json.dump(cfg_obj, tf)
-            cfg_path = tf.name
-
-        proc = None
-        try:
-            proc = subprocess.Popen(
-                [self.xray_exe, "run", "-c", cfg_path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=SUBPROCESS_FLAGS,
-            )
-            started = False
-            for _ in range(35):
-                if proc.poll() is not None:
-                    break
-                try:
-                    s = socket.create_connection(("127.0.0.1", base_port), timeout=0.15)
-                    s.close()
-                    started = True
-                    break
-                except Exception:
-                    time.sleep(0.08)
-
-            if not started:
+        with ManagedXrayProcess(self.xray_exe, cfg_obj, ready_port=base_port, capture_log=False) as mx:
+            if not mx.started:
                 for node in valid_nodes:
                     results.append(
                         ProbeResult(
@@ -627,38 +697,49 @@ class XrayProber:
                 return results, speed_map
 
             timeout_sec = max(self.cfg.quality.cold_max_ms / 1000.0, 3.0)
+            seq_probes = max(3, int(self.cfg.quality.probes_per_server))
             for idx, node in enumerate(valid_nodes):
                 port = base_port + idx
+                tcp_rtt = (
+                    measure_direct_tcp_rtt(node.resolved_ipv4, node.port, timeout=2.5, bind_interface=self.cfg.bind_interface)
+                    if node.protocol_family != "hysteria2"
+                    else None
+                )
                 pr = measure_https_head_detailed(
                     proxy_port=port,
                     server_id=node.server_id,
                     probe_id=self.cfg.probe_id,
                     network_type=net_type,
                     timeout=timeout_sec,
-                    sequential_probes=self.cfg.quality.probes_per_server,
+                    sequential_probes=seq_probes,
                     cold_max_ms=self.cfg.quality.cold_max_ms,
+                    direct_tcp_ms=tcp_rtt,
                 )
                 if pr.success and pr.effective_latency_ms is not None and pr.effective_latency_ms <= self.cfg.quality.max_latency_ms:
-                    if detect_exit and (node.country_iso in ("EU", "RU") or node.entry_cc == "RU" or not node.exit_cc):
-                        ex_cc = detect_exit_country(port, timeout=2.5)
-                        if ex_cc:
+                    real_ok = False
+                    if detect_exit:
+                        ex_cc, geo_ok = detect_exit_country(port, timeout=2.0)
+                        if geo_ok and ex_cc:
+                            real_ok = True
                             pr.exit_cc = ex_cc
+                            pr.geo_verified = True
                             node.exit_cc = ex_cc
-                    if speed_runner is not None and self.cfg.enable_speedtest:
+                            node.geo_verified = True
+                            if node.remark_cc and node.remark_cc not in ("EU", "") and node.remark_cc != ex_cc:
+                                node.geo_mismatch = True
+                        else:
+                            real_ok = verify_real_internet_target(port, timeout=2.5)
+                    else:
+                        real_ok = True
+
+                    if not real_ok:
+                        pr.success = False
+                        pr.error_type = "decoy_gstatic_only"
+                        pr.error_detail = "Server only passed gstatic.com and dropped real internet/GeoIP traffic"
+                    elif speed_runner is not None and self.cfg.enable_speedtest:
                         sp = speed_runner(port, node.server_id, net_type)
                         if sp is not None:
                             speed_map[node.server_id] = sp
                 results.append(pr)
-        finally:
-            if proc and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except Exception:
-                    proc.kill()
-            try:
-                os.remove(cfg_path)
-            except Exception:
-                pass
 
         return results, speed_map

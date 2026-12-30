@@ -28,13 +28,17 @@ def _measure_bounded_download(
     targets = [
         ("speed.cloudflare.com", f"/__down?bytes={max_bytes}"),
         ("ajax.googleapis.com", "/ajax/libs/jquery/3.7.1/jquery.min.js"),
-        ("www.google.com", "/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png"),
+        ("cdn.jsdelivr.net", "/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"),
     ]
     ctx = build_strict_tls_context()
+    overall_deadline = time.perf_counter() + max(timeout * 1.8, 5.0)
     for host, path in targets:
+        if time.perf_counter() >= overall_deadline:
+            break
         conn = None
         try:
-            conn = http.client.HTTPSConnection("127.0.0.1", proxy_port, timeout=timeout, context=ctx)
+            rem = max(1.0, min(timeout, overall_deadline - time.perf_counter()))
+            conn = http.client.HTTPSConnection("127.0.0.1", proxy_port, timeout=rem, context=ctx)
             conn.set_tunnel(host, 443)
             conn.request("GET", path, headers={"Host": host, "User-Agent": "Happ/2.0", "Connection": "close"})
             resp = conn.getresponse()
@@ -45,7 +49,8 @@ def _measure_bounded_download(
             total = 0
             chunk_rates: list[float] = []
             t_start = time.perf_counter()
-            while total < max_bytes:
+            dl_deadline = min(overall_deadline, t_start + timeout)
+            while total < max_bytes and time.perf_counter() < dl_deadline:
                 tc = time.perf_counter()
                 data = resp.read(min(16384, max_bytes - total))
                 if not data:

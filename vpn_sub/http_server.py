@@ -23,6 +23,8 @@ ALLOWED_FILES: dict[str, tuple[str, str]] = {
     "/sub_auto.json": ("sub_auto.json", "application/json; charset=utf-8"),
     "/status.json": ("status.json", "application/json; charset=utf-8"),
     "/report.md": ("report.md", "text/markdown; charset=utf-8"),
+    "/manifest.json": ("manifest.json", "application/json; charset=utf-8"),
+    "/feeds/checksums.sha256": (os.path.join("feeds", "checksums.sha256"), "text/plain; charset=utf-8"),
 }
 
 for _feed in ("main", "fast", "stable", "vless", "hysteria2", "lte", "auto"):

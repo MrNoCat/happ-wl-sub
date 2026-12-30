@@ -22,6 +22,7 @@
 - **LTE (только реально проверенные в LTE-сети):** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/lte.txt`
 - **Auto — Самый быстрый ⚡:** `https://raw.githubusercontent.com/MrNoCat/happ-wl-sub/main/feeds/auto_x26.json`
 
-### Мониторинг и документация
+### Мониторинг, целостность и документация
 - Живой отчёт: [`report.md`](report.md) и телеметрия [`status.json`](status.json)
+- SHA-256 целостность опубликованных файлов: [`manifest.json`](manifest.json) и [`feeds/checksums.sha256`](feeds/checksums.sha256)
 - Подробная инструкция по развёртыванию (Windows, RU VPS, Docker, LTE-агент): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)

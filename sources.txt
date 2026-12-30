@@ -1,21 +1,38 @@
-# Публичные легальные источники VPN-конфигураций (обновляются автоматически)
-# Формат: tier|https://... (tier = whitelist или public)
-# Приватные VPS и авторизованные подписки добавляйте в config/private_sources.local.json (в .gitignore)
+# Authorized public sources ONLY — every repository below has an audited SPDX open-source license
+# permitting redistribution (verified via GitHub /license API):
+#   - igareck/vpn-configs-for-russia : GPL-3.0
+#   - pie-with-jam/PulseProxy        : GPL-3.0
+#   - barry-far/V2ray-Config         : MIT
+#   - Danialsamadi/v2go              : GPL-3.0
+#
+# Format: <tier>|<https_url>   (tier = whitelist | public)
+# Private VPS / authorized personal feeds belong strictly in config/private_sources.local.json (gitignored).
 
+# --- Russian anti-TSPU / whitelist sources (igareck/vpn-configs-for-russia, GPL-3.0) ---
 whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt
-whitelist|https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
-whitelist|https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt
-whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
 whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt
-whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt
-whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
-whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/source/config/storage.json
-whitelist|https://etoneya.su/whitelist
-whitelist|https://raw.githubusercontent.com/hussaroff/lte-universal-checked/main/whitelist.txt
-whitelist|https://raw.githubusercontent.com/flaafix/AetrisVPN-white-list-lite/main/AetrisVPN.txt
-
-# Проверенные открытые списки с поддержкой VLESS Reality/XHTTP/WS, Hysteria2, Trojan TLS, Shadowsocks
-public|https://raw.githubusercontent.com/flaafix/AetrisVPN-black-list/main/configs.txt
+whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
 public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt
 public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt
-public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_SS%2BAll_RUS.txt
+
+# --- Licensed VLESS Reality / XTLS / XHTTP / WS mirrors (pie-with-jam/PulseProxy, GPL-3.0) ---
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/24.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/25.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/26.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
+
+# --- Licensed protocol feeds (barry-far/V2ray-Config, MIT) ---
+public|https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt
+public|https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/trojan.txt
+public|https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt
+
+# --- Licensed multi-country feeds (Danialsamadi/v2go, GPL-3.0) ---
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/NL.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/DE.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/CH.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/SE.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/PL.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/FI.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/FR.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/GB.txt
+public|https://raw.githubusercontent.com/Danialsamadi/v2go/main/Splitted-By-Country/US.txt

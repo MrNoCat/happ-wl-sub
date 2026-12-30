@@ -10,9 +10,7 @@ import json
 import os
 import signal
 import socket
-import subprocess
 import sys
-import tempfile
 import time
 import uuid
 
@@ -22,22 +20,28 @@ from .models import NetworkType, QualifiedServer, QualityState, ServerNode, Spee
 from .parsers import infer_country_iso
 from .probe_agent import export_probe_report, ingest_probe_report
 from .prober import (
-    SUBPROCESS_FLAGS,
     XrayProber,
     batch_lookup_entry_geoip,
     detect_xray_flat_schema,
     ensure_xray_binary,
 )
-from .publisher import publish_all_feeds
+from .proc_manager import ManagedXrayProcess
+from .publisher import publish_all_feeds, verify_published_integrity, write_integrity_manifest
 from .scoring import compute_score, organize_main_slots, select_auto_leader
-from .security import BLOCKED_ENTRY_ASNS, mask_secrets, resolve_safe_ipv4
+from .security import (
+    BLOCKED_ENTRY_ASNS,
+    audit_public_files_for_leaks,
+    extract_private_secrets,
+    mask_secrets,
+    resolve_safe_ipv4,
+)
 from .sources import SourceFetcher
 from .speedtest import run_bounded_speedtest
 from .state_db import StateDB
 
 
-def _start_interface_proxy(xray_exe: str, bind_interface: str, port: int = 23997) -> tuple[subprocess.Popen, str]:
-    cfg = {
+def _build_interface_proxy_config(bind_interface: str, port: int = 23997) -> dict:
+    return {
         "log": {"loglevel": "none"},
         "inbounds": [{"tag": "dl_in", "listen": "127.0.0.1", "port": port, "protocol": "http"}],
         "outbounds": [{
@@ -47,17 +51,6 @@ def _start_interface_proxy(xray_exe: str, bind_interface: str, port: int = 23997
         }],
         "routing": {"rules": [{"type": "field", "inboundTag": ["dl_in"], "outboundTag": "dl_out"}]},
     }
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-        json.dump(cfg, tf)
-        cfg_path = tf.name
-    proc = subprocess.Popen(
-        [xray_exe, "run", "-c", cfg_path],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=SUBPROCESS_FLAGS,
-    )
-    time.sleep(0.4)
-    return proc, cfg_path
 
 
 def _load_previous_seed_uris(repo_dir: str) -> list[str]:
@@ -102,16 +95,22 @@ def run_cycle(
     db_path = cfg.state_db_path if os.path.isabs(cfg.state_db_path) else os.path.join(repo_dir, cfg.state_db_path)
     db = StateDB(db_path)
 
-    dl_proc = None
-    dl_cfg_path = None
+    dl_mx: ManagedXrayProcess | None = None
     proxy_url = None
     try:
         if db.recovered_from_corruption:
             _log("[WARN] SQLite state DB recovered from corruption via backup/clean init.")
 
         if cfg.bind_interface:
-            dl_proc, dl_cfg_path = _start_interface_proxy(xray_exe, cfg.bind_interface, port=23997)
-            proxy_url = "http://127.0.0.1:23997"
+            dl_mx = ManagedXrayProcess(
+                xray_exe,
+                _build_interface_proxy_config(cfg.bind_interface, port=23997),
+                ready_port=23997,
+                capture_log=False,
+            )
+            dl_mx.__enter__()
+            if dl_mx.started:
+                proxy_url = "http://127.0.0.1:23997"
 
         _log(
             f"[RUN {run_id}] Xray={xray_exe} (flat={flat_schema}) "
@@ -161,9 +160,9 @@ def run_cycle(
         stage2_map: dict[str, ServerNode] = {}
         for sn in seed_nodes:
             stage2_map[sn.server_id] = sn
-        for wn, _ in stage1_winners[:60]:
+        for wn, _ in stage1_winners[:75]:
             stage2_map.setdefault(wn.server_id, wn)
-        stage2_nodes = list(stage2_map.values())[:64]
+        stage2_nodes = list(stage2_map.values())[:80]
 
         # Pre-resolve IPv4 & entry GeoIP/ASN for Stage-2 candidates
         resolved_ips: list[str] = []
@@ -196,15 +195,19 @@ def run_cycle(
             speed_runner=_speed_cb if cfg.enable_speedtest else None,
         )
 
-        # 4. Update SQLite 5-state FSM, compute weighted Auto scores (35/30/25/10), & track home vs LTE
+        # 4. Update SQLite 5-state FSM, compute weighted Auto scores (35/30/25/10) with confidence & 24h/7d/30d history
         node_by_id = {n.server_id: n for n in filtered_stage2}
         lte_verified_ids = db.get_lte_verified_server_ids()
         qualified: list[QualifiedServer] = []
+        private_checked = 0
+        private_working = 0
 
         for pr in probe_results:
             node = node_by_id.get(pr.server_id)
             if not node:
                 continue
+            if node.source_tier == "private":
+                private_checked += 1
             new_state = db.record_probe(
                 pr,
                 max_ms=cfg.quality.max_latency_ms,
@@ -219,22 +222,32 @@ def run_cycle(
             else:
                 sp = db.get_latest_speed(pr.server_id)
 
-            # Update accurate country ISO with verified exit_cc + entry_cc
-            node.country_iso = infer_country_iso(
+            # Update factual country ISO strictly preferring verified exit_cc -> non-RU entry_cc -> remark
+            resolved_iso = infer_country_iso(
                 node.raw_remark,
                 entry_cc=node.entry_cc,
                 exit_cc=pr.exit_cc or node.exit_cc,
                 allow_ru_exit=True,
             )
+            if node.remark_cc and node.remark_cc not in ("EU", "") and resolved_iso != "EU" and node.remark_cc != resolved_iso:
+                node.geo_mismatch = True
+            node.country_iso = resolved_iso
             db.upsert_server(node)
 
             eff_ms = pr.effective_latency_ms
             if not pr.success or eff_ms is None or eff_ms > cfg.quality.max_latency_ms:
                 continue
+            if node.source_tier == "private":
+                private_working += 1
             if new_state not in (QualityState.HEALTHY, QualityState.DEGRADED):
                 continue
 
-            uptime_pct = db.get_rolling_uptime_pct(pr.server_id, max_ms=cfg.quality.max_latency_ms)
+            avail = db.get_availability_windows(pr.server_id, max_ms=cfg.quality.max_latency_ms)
+            uptime_pct = (
+                avail.uptime_24h_pct
+                if avail.uptime_24h_pct is not None
+                else db.get_rolling_uptime_pct(pr.server_id, max_ms=cfg.quality.max_latency_ms)
+            )
             score = compute_score(
                 effective_latency_ms=eff_ms,
                 success_rate_pct=pr.success_rate_pct,
@@ -246,6 +259,10 @@ def run_cycle(
                 jitter_ms=sp.jitter_ms if sp else None,
                 history_uptime_pct=uptime_pct,
                 max_ms=cfg.quality.max_latency_ms,
+                availability=avail,
+                probes_passed=pr.probes_passed,
+                tcp_connect_ms=pr.connect_ms,
+                cold_total_ms=pr.total_https_ms,
             )
             row = db.get_server_row(pr.server_id) or {}
             is_home_v = bool(row.get("home_verified", 0))
@@ -260,6 +277,7 @@ def run_cycle(
                     home_verified=is_home_v,
                     lte_verified=is_lte_v,
                     history_uptime_pct=uptime_pct,
+                    availability=avail,
                 )
             )
 
@@ -301,9 +319,29 @@ def run_cycle(
                 hmac_secret=os.environ.get("VPN_SUB_AGENT_SECRET") or None,
             )
 
-        # 7. Metrics, Markdown report, DB maintenance, & verified SQLite backup
+        # 7. Integrity manifest + verification, metrics, leak audit, 35d history retention & SQLite backup
         finished_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         duration_sec = time.perf_counter() - t_start
+
+        integrity_verified = False
+        if pub_ok:
+            write_integrity_manifest(
+                repo_dir=repo_dir,
+                cfg=cfg,
+                feed_counts=feed_counts,
+                run_id=run_id,
+                updated_at_utc=finished_iso,
+            )
+            ok_int, int_errs = verify_published_integrity(repo_dir)
+            integrity_verified = ok_int
+            if not ok_int:
+                warnings.extend(f"integrity:{e}" for e in int_errs)
+        elif os.path.isfile(os.path.join(repo_dir, "manifest.json")):
+            ok_int, int_errs = verify_published_integrity(repo_dir)
+            integrity_verified = ok_int
+            if not ok_int:
+                warnings.extend(f"preserved_integrity:{e}" for e in int_errs)
+
         metrics = compute_run_metrics(
             run_id=run_id,
             cfg=cfg,
@@ -321,6 +359,9 @@ def run_cycle(
             feed_counts=feed_counts,
             fallback_preserved=fallback_preserved,
             warnings=warnings,
+            private_servers_checked=private_checked,
+            private_servers_working=private_working,
+            integrity_verified=integrity_verified,
         )
         write_status_and_report(
             repo_dir=repo_dir,
@@ -329,36 +370,40 @@ def run_cycle(
             published_slots=main_slots if pub_ok else [],
             adaptive_adjustments=prober.adaptive.adjustments,
         )
+
+        # Audit public metadata/report files for zero private credential/token leaks
+        priv_path = cfg.private_sources_file
+        if not os.path.isabs(priv_path):
+            priv_path = os.path.join(repo_dir, priv_path)
+        leak_findings = audit_public_files_for_leaks(repo_dir, extract_private_secrets(priv_path))
+        if leak_findings:
+            warnings.extend(f"security_leak:{f}" for f in leak_findings)
+            _log(f"[SECURITY WARN] Leak audit findings: {leak_findings}")
+
         db.set_meta("last_run_metrics_json", json.dumps(metrics.to_dict(), ensure_ascii=False))
         if pub_ok:
             db.set_meta("last_good_publish_ts", str(time.time()))
-        db.prune_old_history(keep_days=14)
+        db.prune_old_history(keep_days=35)
         db.create_verified_backup()
 
         _log(
-            f"[DONE] published={pub_ok} main={len(main_slots)} working={metrics.working_count}/{metrics.total_checked} "
-            f"mean={metrics.mean_latency_ms}ms med={metrics.median_latency_ms}ms duration={metrics.duration_sec}s"
+            f"[DONE] published={pub_ok} integrity={integrity_verified} main={len(main_slots)} "
+            f"working={metrics.working_count}/{metrics.total_checked} "
+            f"med={metrics.median_latency_ms}ms p95={metrics.p95_latency_ms}ms max={metrics.max_latency_ms}ms "
+            f"duration={metrics.duration_sec}s"
         )
         for item in main_slots:
             sp_s = f"dl={item.speed.download_mbps}Mbps jit={item.speed.jitter_ms}ms" if item.speed else "speed=n/a"
             _log(
-                f"  - {item.display_name:26s} | {item.probe.effective_latency_ms:5.1f}ms ({item.probe.category.value:10s}) "
-                f"| score={item.score.total_score:5.1f} | {sp_s} | {item.state.value}"
+                f"  - {item.display_name:26s} | rep={item.probe.keepalive_med_ms}/{item.probe.keepalive_p95_ms}/{item.probe.keepalive_max_ms}ms "
+                f"| cold={item.probe.connect_ms}/{item.probe.tls_ms}/{item.probe.ttfb_ms}/{item.probe.total_https_ms}ms "
+                f"| score={item.score.total_score:5.1f}({item.score.confidence_level}) | {sp_s} | {item.state.value}"
             )
         return metrics.to_dict()
     finally:
         db.close()
-        if dl_proc and dl_proc.poll() is None:
-            dl_proc.terminate()
-            try:
-                dl_proc.wait(timeout=2)
-            except Exception:
-                dl_proc.kill()
-        if dl_cfg_path and os.path.exists(dl_cfg_path):
-            try:
-                os.remove(dl_cfg_path)
-            except Exception:
-                pass
+        if dl_mx is not None:
+            dl_mx.__exit__(None, None, None)
 
 
 def run_daemon(repo_dir: str, cfg: AppConfig):
@@ -410,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ingest = sub.add_parser("ingest-probe", help="Ingest a remote probe-agent report (e.g. from LTE device)")
     p_ingest.add_argument("report_path", help="Path to probe report JSON file")
+
+    sub.add_parser("verify-integrity", help="Verify SHA-256 integrity of all published subscription files")
 
     args = parser.parse_args(argv)
     repo_dir = os.path.abspath(args.repo_dir)
@@ -473,6 +520,21 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             db.close()
         return 0
+
+    if cmd == "verify-integrity":
+        ok_int, errs = verify_published_integrity(repo_dir)
+        priv_path = cfg.private_sources_file
+        if not os.path.isabs(priv_path):
+            priv_path = os.path.join(repo_dir, priv_path)
+        leaks = audit_public_files_for_leaks(repo_dir, extract_private_secrets(priv_path))
+        if ok_int and not leaks:
+            print("[INTEGRITY] OK: all published files match manifest.json & feeds/checksums.sha256; 0 secret leaks.", flush=True)
+            return 0
+        for e in errs:
+            print(f"[INTEGRITY ERROR] {e}", flush=True)
+        for lk in leaks:
+            print(f"[LEAK ERROR] {lk}", flush=True)
+        return 1
 
     return 0
 

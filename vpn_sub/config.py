@@ -37,7 +37,7 @@ class QualityConfig:
     fast_latency_ms: float = 200.0
     stable_min_uptime_pct: float = 95.0
     stable_max_jitter_ms: float = 40.0
-    probes_per_server: int = 3
+    probes_per_server: int = 5
     recovery_consecutive_ok: int = 2
     degraded_fail_threshold: int = 1
     unavailable_fail_threshold: int = 2

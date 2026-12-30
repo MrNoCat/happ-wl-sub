@@ -14,19 +14,19 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 
+from vpn_sub.proc_manager import ManagedXrayProcess, SUBPROCESS_FLAGS, is_pid_alive
+from vpn_sub.publisher import verify_published_integrity
 from vpn_sub.security import mask_secrets
 
 XRAY_EXE = os.path.join(REPO_DIR, "xray_bin", "xray.exe")
 LOG_PATH = os.path.join(REPO_DIR, "auto_update.log")
 LOCK_PATH = os.path.join(REPO_DIR, "auto_update.lock")
-SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 VPN_IFACE_KEYWORDS = (
     "happ", "xray", "tun", "tap", "wintun", "wireguard", "vpn",
     "sing", "clash", "v2ray", "nekobox", "amnezia", "zerotier",
@@ -39,6 +39,7 @@ PUBLISH_PATHS = [
     "sub_auto_x26.json",
     "status.json",
     "report.md",
+    "manifest.json",
     "feeds",
 ]
 
@@ -105,25 +106,45 @@ def run_git(args: list[str], proxy_url: str | None = None, timeout: int = 45) ->
     )
 
 
-def acquire_lock() -> bool:
-    if os.path.isfile(LOCK_PATH):
+def acquire_lock(lock_path: str = LOCK_PATH, stale_sec: int = 1200) -> bool:
+    """
+    Crash-safe & reboot-safe lock acquisition:
+      - Stores JSON {"pid": ..., "ts": ...}
+      - Immediately reclaims stale lock if owning PID is no longer alive (crash/Windows reboot)
+        OR if lock exceeds stale_sec.
+    """
+    if os.path.isfile(lock_path):
         try:
-            if time.time() - os.path.getmtime(LOCK_PATH) < 1200:
+            with open(lock_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw = f.read().strip()
+            pid = 0
+            ts = os.path.getmtime(lock_path)
+            if raw.startswith("{"):
+                data = json.loads(raw)
+                pid = int(data.get("pid") or 0)
+                ts = float(data.get("ts") or ts)
+            elif raw.isdigit():
+                pid = int(raw)
+            age = time.time() - ts
+            if age < stale_sec and pid > 0 and is_pid_alive(pid):
                 return False
+            log(f"Reclaiming stale lock (pid={pid}, alive={is_pid_alive(pid)}, age={age:.0f}s).")
         except Exception:
             pass
     try:
-        with open(LOCK_PATH, "w", encoding="utf-8") as f:
-            f.write(str(os.getpid()))
+        tmp = lock_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "ts": time.time()}, f)
+        os.replace(tmp, lock_path)
         return True
     except Exception:
         return True
 
 
-def release_lock():
+def release_lock(lock_path: str = LOCK_PATH):
     try:
-        if os.path.isfile(LOCK_PATH):
-            os.remove(LOCK_PATH)
+        if os.path.isfile(lock_path):
+            os.remove(lock_path)
     except Exception:
         pass
 
@@ -182,6 +203,12 @@ def main() -> int:
             log(f"ERROR: vpn_sub exited with {res.returncode}: {res.stderr[-400:]}")
             return res.returncode
 
+        if os.path.isfile(os.path.join(REPO_DIR, "manifest.json")):
+            ok_int, int_errs = verify_published_integrity(REPO_DIR)
+            if not ok_int:
+                log(f"ERROR: published file integrity check failed ({int_errs}); aborting git push.")
+                return 2
+
         existing_paths = [p for p in PUBLISH_PATHS if os.path.exists(os.path.join(REPO_DIR, p))]
         add_res = run_git(["add"] + existing_paths)
         if add_res.returncode != 0:
@@ -199,8 +226,7 @@ def main() -> int:
             log(f"ERROR: git commit failed: {commit_res.stderr.strip()} {commit_res.stdout.strip()}")
             return commit_res.returncode
 
-        proxy_proc = None
-        proxy_cfg_path = None
+        proxy_mx: ManagedXrayProcess | None = None
         proxy_url = None
         try:
             if iface and os.path.isfile(XRAY_EXE):
@@ -215,17 +241,10 @@ def main() -> int:
                     }],
                     "routing": {"rules": [{"type": "field", "inboundTag": ["in"], "outboundTag": "out"}]},
                 }
-                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-                    json.dump(cfg, tf)
-                    proxy_cfg_path = tf.name
-                proxy_proc = subprocess.Popen(
-                    [XRAY_EXE, "run", "-c", proxy_cfg_path],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=SUBPROCESS_FLAGS,
-                )
-                time.sleep(0.4)
-                proxy_url = f"http://127.0.0.1:{proxy_port}"
+                proxy_mx = ManagedXrayProcess(XRAY_EXE, cfg, ready_port=proxy_port, capture_log=False)
+                proxy_mx.__enter__()
+                if proxy_mx.started:
+                    proxy_url = f"http://127.0.0.1:{proxy_port}"
 
             push_res = run_git(["push", "origin", "main"], proxy_url=proxy_url, timeout=45)
             if push_res.returncode != 0:
@@ -237,23 +256,14 @@ def main() -> int:
                 push_res = run_git(["push", "origin", "main"], proxy_url=None, timeout=45)
 
             if push_res.returncode != 0:
-                log(f"ERROR: git push failed: {push_res.stderr.strip()}")
+                log(f"ERROR: git push failed (local verified files preserved): {push_res.stderr.strip()}")
                 return push_res.returncode
 
             log(f"SUCCESS: pushed updated multi-feed subscription ({now_utc}).")
             return 0
         finally:
-            if proxy_proc and proxy_proc.poll() is None:
-                proxy_proc.terminate()
-                try:
-                    proxy_proc.wait(timeout=2)
-                except Exception:
-                    proxy_proc.kill()
-            if proxy_cfg_path and os.path.exists(proxy_cfg_path):
-                try:
-                    os.remove(proxy_cfg_path)
-                except Exception:
-                    pass
+            if proxy_mx is not None:
+                proxy_mx.__exit__(None, None, None)
     finally:
         release_lock()
 

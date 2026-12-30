@@ -34,6 +34,12 @@ from .compat import check_node_compatibility, validate_xray_json_configs
 from .config import AppConfig
 from .models import ProtocolType, QualifiedServer, QualityState
 from .parsers import build_clean_uri, build_xray_outbound
+from .security import compute_file_sha256
+
+
+FEED_NAMES: tuple[str, ...] = ("main", "fast", "stable", "vless", "hysteria2", "lte", "auto")
+FEED_EXTS: tuple[str, ...] = (".txt", "_b64.txt", "_x26.json", "_legacy.json")
+ROOT_SUB_FILES: tuple[str, ...] = ("sub.txt", "sub_base64.txt", "sub_auto_x26.json", "sub_auto.json")
 
 
 def build_happ_inbounds() -> list[dict[str, Any]]:
@@ -364,3 +370,109 @@ def publish_all_feeds(
     _atomic_write_json(os.path.join(repo_dir, "sub_auto.json"), main_leg)
 
     return True, feed_counts, warnings, False
+
+
+def write_integrity_manifest(
+    repo_dir: str,
+    cfg: AppConfig,
+    feed_counts: dict[str, int],
+    run_id: str,
+    updated_at_utc: str,
+) -> tuple[str, str, int]:
+    """
+    Generate SHA-256 integrity proofs for every published subscription file:
+      - `manifest.json` (structured SHA-256 + byte size inventory)
+      - `feeds/checksums.sha256` (standard sha256sum format)
+    """
+    rel_targets: list[str] = list(ROOT_SUB_FILES)
+    for fname in FEED_NAMES:
+        for ext in FEED_EXTS:
+            rel_targets.append(f"{cfg.feeds_dir}/{fname}{ext}")
+
+    files_map: dict[str, dict[str, Any]] = {}
+    checksum_lines: list[str] = []
+    for rel in sorted(rel_targets):
+        full_p = os.path.join(repo_dir, *rel.split("/"))
+        if not os.path.isfile(full_p):
+            continue
+        digest = compute_file_sha256(full_p)
+        sz = os.path.getsize(full_p)
+        files_map[rel] = {"sha256": digest, "size_bytes": sz}
+        checksum_lines.append(f"{digest}  {rel}")
+
+    checksums_path = os.path.join(repo_dir, cfg.feeds_dir, "checksums.sha256")
+    _atomic_write_text(checksums_path, "\n".join(checksum_lines) + ("\n" if checksum_lines else ""))
+
+    manifest_obj = {
+        "schema_version": 2,
+        "run_id": run_id,
+        "updated_at_utc": updated_at_utc,
+        "probe_id": cfg.probe_id,
+        "network_type": cfg.network_type,
+        "max_latency_ms": cfg.quality.max_latency_ms,
+        "feed_counts": feed_counts,
+        "file_count": len(files_map),
+        "files": files_map,
+    }
+    manifest_path = os.path.join(repo_dir, "manifest.json")
+    _atomic_write_json(manifest_path, manifest_obj)
+    return manifest_path, checksums_path, len(files_map)
+
+
+def verify_published_integrity(repo_dir: str) -> tuple[bool, list[str]]:
+    """
+    Verify every published subscription file against `manifest.json` and `feeds/checksums.sha256`.
+    Detects missing files, truncation, and 1-byte tampering.
+    """
+    errors: list[str] = []
+    manifest_path = os.path.join(repo_dir, "manifest.json")
+    if not os.path.isfile(manifest_path):
+        return False, ["manifest.json missing"]
+
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+    except Exception as e:
+        return False, [f"manifest.json unreadable: {e}"]
+
+    files_map = manifest.get("files")
+    if not isinstance(files_map, dict) or not files_map:
+        return False, ["manifest.json has empty or invalid 'files' section"]
+
+    abs_repo = os.path.abspath(repo_dir)
+    for rel, meta in files_map.items():
+        if ".." in rel.split("/") or os.path.isabs(rel):
+            errors.append(f"unsafe_manifest_path:{rel}")
+            continue
+        full_p = os.path.abspath(os.path.join(abs_repo, *rel.split("/")))
+        if not full_p.startswith(abs_repo) or not os.path.isfile(full_p):
+            errors.append(f"missing_file:{rel}")
+            continue
+        actual_size = os.path.getsize(full_p)
+        expected_size = int(meta.get("size_bytes", -1))
+        if actual_size != expected_size:
+            errors.append(f"size_mismatch:{rel}(expected={expected_size},actual={actual_size})")
+        actual_sha = compute_file_sha256(full_p)
+        expected_sha = str(meta.get("sha256") or "")
+        if actual_sha != expected_sha:
+            errors.append(f"sha256_mismatch:{rel}")
+
+    # Cross-check feeds/checksums.sha256 consistency
+    csum_path = os.path.join(repo_dir, "feeds", "checksums.sha256")
+    if not os.path.isfile(csum_path):
+        errors.append("missing_file:feeds/checksums.sha256")
+    else:
+        parsed_csum: dict[str, str] = {}
+        with open(csum_path, "r", encoding="utf-8") as cf:
+            for line in cf:
+                s = line.strip()
+                if not s:
+                    continue
+                parts = s.split(None, 1)
+                if len(parts) == 2:
+                    parsed_csum[parts[1].strip()] = parts[0].strip()
+        for rel, meta in files_map.items():
+            if parsed_csum.get(rel) != meta.get("sha256"):
+                errors.append(f"checksums_file_mismatch:{rel}")
+
+    return len(errors) == 0, errors

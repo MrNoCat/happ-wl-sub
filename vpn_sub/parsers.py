@@ -22,6 +22,7 @@ from typing import Any
 from .models import ProtocolType, ServerNode
 from .security import (
     has_control_chars,
+    has_crlf_or_header_injection,
     is_blocked_trap_domain,
     validate_public_host,
 )
@@ -98,36 +99,50 @@ def country_name(iso: str) -> str:
     return COUNTRY_NAMES.get(c, c if len(c) == 2 else "Europe")
 
 
-def infer_country_iso(raw_remark: str, entry_cc: str = "", exit_cc: str = "", allow_ru_exit: bool = True) -> str:
-    """Resolve country ISO code preferring verified exit country -> specific remark flag -> keyword -> entry GeoIP."""
-    ex = (exit_cc or "").upper()
-    if len(ex) == 2 and ex.isalpha() and ex != "EU":
-        if allow_ru_exit or ex != "RU":
-            return ex
-
+def extract_remark_country_iso(raw_remark: str, allow_ru: bool = True) -> str:
+    """Extract the country ISO claimed by a config remark (flag emoji or country keyword)."""
     flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", raw_remark or "")
     if flags:
         isos = [flag_to_iso(f) for f in flags]
         specific = [c for c in isos if c not in ("RU", "EU")]
         if specific:
             return specific[0]
-        if allow_ru_exit and "RU" in isos and (not entry_cc or entry_cc.upper() == "RU"):
-            # Only treat RU flag as RU if it explicitly mentions Russia + YouTube/RU exit, not a foreign relay tag
-            if "youtube" in (raw_remark or "").lower() or "russia" in (raw_remark or "").lower():
+        if allow_ru and "RU" in isos:
+            low = (raw_remark or "").lower()
+            if "youtube" in low or "russia" in low or "росси" in low:
                 return "RU"
 
     low = (raw_remark or "").lower()
     for kw, iso in COUNTRY_NAME_KEYWORDS:
-        if iso == "RU" and not allow_ru_exit:
+        if iso == "RU" and not allow_ru:
             continue
         if kw in low:
-            if iso == "RU" and entry_cc and entry_cc.upper() != "RU":
-                continue
             return iso
+    return ""
+
+
+def infer_country_iso(raw_remark: str, entry_cc: str = "", exit_cc: str = "", allow_ru_exit: bool = True) -> str:
+    """
+    Resolve country ISO code strictly preferring factual geolocation over untrusted remark labels:
+      1. Verified tunnel exit GeoIP (`exit_cc`)
+      2. Verified entry IP GeoIP (`entry_cc`, when non-RU/non-EU)
+      3. Remark claim fallback (only before GeoIP or for RU-entry relay when exit GeoIP timed out)
+    """
+    ex = (exit_cc or "").upper()
+    if len(ex) == 2 and ex.isalpha() and ex != "EU":
+        if allow_ru_exit or ex != "RU":
+            return ex
 
     ent = (entry_cc or "").upper()
     if len(ent) == 2 and ent.isalpha() and ent not in ("EU", "RU"):
         return ent
+
+    remark_iso = extract_remark_country_iso(raw_remark, allow_ru=allow_ru_exit)
+    if remark_iso:
+        if remark_iso == "RU" and ent and ent != "RU":
+            return ent
+        return remark_iso
+
     if allow_ru_exit and ent == "RU" and ex == "RU":
         return "RU"
     return "EU"
@@ -173,7 +188,9 @@ def _parse_vless(line: str, source: str, source_tier: str, allow_cf: bool) -> Se
     uuid = (u.username or "").strip()
     if not host or not (1 <= port <= 65535) or not uuid or len(uuid) < 8 or len(uuid) > 64:
         return None
-    if has_control_chars(uuid) or not validate_public_host(host, allow_cloudflare=allow_cf):
+    if has_control_chars(uuid) or has_crlf_or_header_injection(uuid) or has_crlf_or_header_injection(u.query):
+        return None
+    if not validate_public_host(host, allow_cloudflare=allow_cf):
         return None
 
     qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -199,7 +216,7 @@ def _parse_vless(line: str, source: str, source_tier: str, allow_cf: bool) -> Se
     host_hdr = getq("host", "")
     if not allow_cf and (is_blocked_trap_domain(sni) or is_blocked_trap_domain(host_hdr)):
         return None
-    if has_control_chars(sni) or has_control_chars(host_hdr):
+    if any(has_control_chars(v) or has_crlf_or_header_injection(v) for v in (sni, host_hdr)):
         return None
 
     fp = _clean_fp(getq("fp", "chrome"))
@@ -209,6 +226,8 @@ def _parse_vless(line: str, source: str, source_tier: str, allow_cf: bool) -> Se
     path = getq("path", "/") or "/"
     service_name = getq("serviceName", "")
     mode = getq("mode", "")
+    if any(has_control_chars(v) or has_crlf_or_header_injection(v) for v in (pbk, sid, spx, path, service_name, mode)):
+        return None
 
     # Reject garbage Telegram-spam host headers on tcp
     if net == "tcp" and ("telegram" in host_hdr.lower() or host_hdr.startswith("/")):
@@ -246,6 +265,7 @@ def _parse_vless(line: str, source: str, source_tier: str, allow_cf: bool) -> Se
         proto_type = ProtocolType.VLESS_REALITY
 
     remark = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
+    rem_cc = extract_remark_country_iso(remark)
     params: dict[str, Any] = {
         "uuid": uuid,
         "flow": valid_flow,
@@ -272,6 +292,7 @@ def _parse_vless(line: str, source: str, source_tier: str, allow_cf: bool) -> Se
         raw_remark=remark,
         source=source,
         source_tier=source_tier,
+        remark_cc=rem_cc,
         country_iso=infer_country_iso(remark),
         params=params,
     )
@@ -289,7 +310,9 @@ def _parse_hysteria2(line: str, source: str, source_tier: str, allow_cf: bool) -
         auth = f"{auth}:{urllib.parse.unquote(u.password)}"
     if not host or not (1 <= port <= 65535) or not auth or len(auth) > 256:
         return None
-    if has_control_chars(auth) or not validate_public_host(host, allow_cloudflare=allow_cf):
+    if has_control_chars(auth) or has_crlf_or_header_injection(auth) or has_crlf_or_header_injection(u.query):
+        return None
+    if not validate_public_host(host, allow_cloudflare=allow_cf):
         return None
 
     qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -302,12 +325,15 @@ def _parse_hysteria2(line: str, source: str, source_tier: str, allow_cf: bool) -
         return None
     obfs = getq("obfs", "").lower()
     obfs_pw = getq("obfs-password", "")
+    if any(has_control_chars(v) or has_crlf_or_header_injection(v) for v in (sni, obfs, obfs_pw)):
+        return None
     if obfs and obfs != "salamander":
         return None
     if obfs == "salamander" and not obfs_pw:
         return None
 
     remark = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
+    rem_cc = extract_remark_country_iso(remark)
     params = {
         "auth": auth,
         "obfs": obfs,
@@ -327,6 +353,7 @@ def _parse_hysteria2(line: str, source: str, source_tier: str, allow_cf: bool) -
         raw_remark=remark,
         source=source,
         source_tier=source_tier,
+        remark_cc=rem_cc,
         country_iso=infer_country_iso(remark),
         params=params,
     )
@@ -342,7 +369,9 @@ def _parse_trojan(line: str, source: str, source_tier: str, allow_cf: bool) -> S
     password = urllib.parse.unquote(u.username or "").strip()
     if not host or not (1 <= port <= 65535) or not password or len(password) > 256:
         return None
-    if has_control_chars(password) or not validate_public_host(host, allow_cloudflare=allow_cf):
+    if has_control_chars(password) or has_crlf_or_header_injection(password) or has_crlf_or_header_injection(u.query):
+        return None
+    if not validate_public_host(host, allow_cloudflare=allow_cf):
         return None
 
     qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -365,15 +394,21 @@ def _parse_trojan(line: str, source: str, source_tier: str, allow_cf: bool) -> S
     sni = getq("sni", "") or getq("peer", "") or getq("host", "") or host
     if not allow_cf and is_blocked_trap_domain(sni):
         return None
+    tr_path = (getq("path", "/") or "/") if net in ("ws", "xhttp") else ""
+    tr_host = getq("host", "") if net in ("ws", "xhttp") else ""
+    tr_svc = getq("serviceName", "") if net == "grpc" else ""
+    if any(has_control_chars(v) or has_crlf_or_header_injection(v) for v in (sni, tr_path, tr_host, tr_svc)):
+        return None
 
     remark = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
+    rem_cc = extract_remark_country_iso(remark)
     params = {
         "password": password,
         "fp": _clean_fp(getq("fp", "chrome")),
         "alpn": alpn_list,
-        "path": (getq("path", "/") or "/") if net in ("ws", "xhttp") else "",
-        "host_hdr": getq("host", "") if net in ("ws", "xhttp") else "",
-        "serviceName": getq("serviceName", "") if net == "grpc" else "",
+        "path": tr_path,
+        "host_hdr": tr_host,
+        "serviceName": tr_svc,
     }
     sid_key = _make_server_id("trojan", host, port, password, sni, f"{net}|{params['path']}")
     return ServerNode(
@@ -388,6 +423,7 @@ def _parse_trojan(line: str, source: str, source_tier: str, allow_cf: bool) -> S
         raw_remark=remark,
         source=source,
         source_tier=source_tier,
+        remark_cc=rem_cc,
         country_iso=infer_country_iso(remark),
         params=params,
     )
@@ -464,11 +500,14 @@ def _parse_shadowsocks(line: str, source: str, source_tier: str, allow_cf: bool)
         return None  # Reject deprecated/insecure SS ciphers
     if not host or not (1 <= port <= 65535) or not password or len(password) > 256:
         return None
-    if has_control_chars(password) or not validate_public_host(host, allow_cloudflare=allow_cf):
+    if has_control_chars(password) or has_crlf_or_header_injection(password) or has_crlf_or_header_injection(query_str):
+        return None
+    if not validate_public_host(host, allow_cloudflare=allow_cf):
         return None
 
     if not remark:
         remark = f"{host}:{port}"
+    rem_cc = extract_remark_country_iso(remark)
     sid_key = _make_server_id("shadowsocks", host, port, f"{method}:{password}", "")
     return ServerNode(
         server_id=sid_key,
@@ -482,6 +521,7 @@ def _parse_shadowsocks(line: str, source: str, source_tier: str, allow_cf: bool)
         raw_remark=remark,
         source=source,
         source_tier=source_tier,
+        remark_cc=rem_cc,
         country_iso=infer_country_iso(remark),
         params={"method": method, "password": password},
     )

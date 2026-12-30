@@ -68,6 +68,10 @@ class TestIntegration(unittest.TestCase):
                 f.write("#profile-title: test\nvless://example\n")
             with open(os.path.join(td, "feeds", "fast.txt"), "w", encoding="utf-8") as f:
                 f.write("#profile-title: fast\n")
+            with open(os.path.join(td, "manifest.json"), "w", encoding="utf-8") as f:
+                f.write('{"schema_version":2}\n')
+            with open(os.path.join(td, "feeds", "checksums.sha256"), "w", encoding="utf-8") as f:
+                f.write("abc  sub.txt\n")
             with open(os.path.join(td, "secret.env"), "w", encoding="utf-8") as f:
                 f.write("SECRET=DO_NOT_SERVE\n")
 
@@ -95,6 +99,14 @@ class TestIntegration(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as ctx304:
                     urllib.request.urlopen(req304, timeout=3)
                 self.assertEqual(ctx304.exception.code, 304)
+
+                # 3.5. Integrity manifest & checksums served over HTTP
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.json", timeout=3) as rm:
+                    self.assertEqual(rm.status, 200)
+                    self.assertEqual(json.loads(rm.read().decode())["schema_version"], 2)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/feeds/checksums.sha256", timeout=3) as rc:
+                    self.assertEqual(rc.status, 200)
+                    self.assertIn("sub.txt", rc.read().decode())
 
                 # 4. Path traversal & non-allowlisted secret files MUST return 404
                 for forbidden in ("/secret.env", "/../secret.env", "/config/private_sources.local.json", "/state.db"):

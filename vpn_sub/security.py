@@ -1,17 +1,29 @@
-"""Security controls: SSRF/internal-network blocking, input validation, TLS enforcement, rate limiting, secret masking."""
+"""
+Security controls:
+  - SSRF/internal-network blocking (both pre-DNS, post-DNS, AND across HTTP redirects!)
+  - SafeRedirectHandler rejecting redirects to HTTP/internal/metadata/excessive hops
+  - Strict input & CRLF/header-injection validation
+  - Mandatory TLS 1.2+ certificate verification
+  - Secret/credential masking in logs & leak scanner across public artifacts
+  - SHA-256 integrity hashing & domain rate limiting
+"""
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
+import os
 import re
 import socket
 import ssl
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 
-# Comprehensive internal/private/metadata CIDR blocks (used for SSRF prevention & Xray blackhole rules)
 SSRF_BLOCK_CIDRS: tuple[str, ...] = (
     "0.0.0.0/8",
     "10.0.0.0/8",
@@ -85,24 +97,24 @@ BLOCKED_TRAP_SUFFIXES = (
 )
 
 BLOCKED_TRAP_EXACT = {"cloudflare.com", "www.cloudflare.com", "fuck.rkn"}
-
 BLOCKED_ENTRY_ASNS = {"AS216246", "AS29182"}
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CRLF_RE = re.compile(r"[\r\n]")
 _HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$")
 
-# Patterns for automatic secret/credential masking in logs
 _MASK_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b([0-9a-fA-F]{4})[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{8}([0-9a-fA-F]{4})\b"), r"\1****-****-****-****-********\2"),
     (re.compile(r"(?i)((?:vless|trojan|hysteria2|hy2|ss)://)([^@\s/#?]+)(@)"), r"\1***MASKED***\3"),
     (re.compile(r"(?i)([?&](?:pbk|password|auth|pass|token|secret|key)=)([^&\s#]+)"), r"\1***MASKED***"),
     (re.compile(r'(?i)("(?:id|password|auth|publicKey|privateKey|token)"\s*:\s*")([^"]+)(")'), r"\1***MASKED***\3"),
     (re.compile(r"(?i)(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)([^\s]+)"), r"\1***MASKED***"),
+    (re.compile(r"\b(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), "***GH_TOKEN_MASKED***"),
 ]
 
 
 def mask_secrets(text: str) -> str:
-    """Redact UUIDs, passwords, keys, auth params, and bearer tokens before logging."""
+    """Redact UUIDs, passwords, keys, auth params, GitHub tokens, and bearer tokens before logging."""
     if not text:
         return ""
     masked = str(text)
@@ -112,7 +124,15 @@ def mask_secrets(text: str) -> str:
 
 
 def has_control_chars(text: str) -> bool:
-    return bool(_CONTROL_CHAR_RE.search(text or ""))
+    return bool(_CONTROL_CHAR_RE.search(text or "")) or bool(_CRLF_RE.search(text or ""))
+
+
+def has_crlf_or_header_injection(text: str) -> bool:
+    """Detect raw or percent-encoded CR/LF injection attempts in header/path/SNI fields."""
+    if not text:
+        return False
+    low = text.lower()
+    return bool(_CRLF_RE.search(text)) or "%0d" in low or "%0a" in low or "\x00" in text
 
 
 def is_internal_or_reserved_ip(ip_str: str) -> bool:
@@ -145,7 +165,7 @@ def is_blocked_trap_domain(host: str) -> bool:
 
 def validate_public_host(host: str, allow_cloudflare: bool = False) -> bool:
     """Validate that a hostname or IP is syntactically valid and not internal/private/SSRF."""
-    if not host or len(host) > 253 or has_control_chars(host):
+    if not host or len(host) > 253 or has_control_chars(host) or has_crlf_or_header_injection(host):
         return False
     clean = host.strip().strip("[]").lower().rstrip(".")
     if not clean or clean in INTERNAL_HOST_EXACT:
@@ -166,7 +186,7 @@ def validate_public_host(host: str, allow_cloudflare: bool = False) -> bool:
 
 
 def resolve_safe_ipv4(host: str, allow_cloudflare: bool = False) -> str | None:
-    """Resolve hostname to a verified public IPv4 address; block any SSRF/internal target."""
+    """Resolve hostname to a verified public IPv4 address; reject if any record points to SSRF/internal IP."""
     if not validate_public_host(host, allow_cloudflare=allow_cloudflare):
         return None
     clean = host.strip().strip("[]")
@@ -185,7 +205,7 @@ def resolve_safe_ipv4(host: str, allow_cloudflare: bool = False) -> str | None:
         for info in infos:
             ip_str = info[4][0]
             if is_internal_or_reserved_ip(ip_str):
-                return None  # Reject entire domain if any A record points to internal/SSRF IP!
+                return None
             if not allow_cloudflare and is_cloudflare_ip(ip_str):
                 continue
             return ip_str
@@ -196,7 +216,7 @@ def resolve_safe_ipv4(host: str, allow_cloudflare: bool = False) -> str | None:
 
 def validate_source_url(url: str) -> tuple[bool, str]:
     """Ensure source URL is strictly HTTPS, public (non-SSRF), free of control chars and embedded creds."""
-    if not url or len(url) > 2048 or has_control_chars(url):
+    if not url or len(url) > 2048 or has_control_chars(url) or has_crlf_or_header_injection(url):
         return False, "invalid_or_control_chars"
     u = urllib.parse.urlsplit(url.strip())
     if u.scheme.lower() != "https":
@@ -206,16 +226,26 @@ def validate_source_url(url: str) -> tuple[bool, str]:
     host = u.hostname or ""
     if not validate_public_host(host, allow_cloudflare=True):
         return False, "internal_or_invalid_host"
-    # Verify resolved IP is not internal/SSRF (DNS rebinding guard)
     try:
         infos = socket.getaddrinfo(host, u.port or 443, socket.AF_UNSPEC, socket.SOCK_STREAM)
         for info in infos:
             if is_internal_or_reserved_ip(info[4][0]):
                 return False, "ssrf_resolved_internal_ip"
     except Exception:
-        # Allow DNS lookup deferral if host is fetched via interface-bound proxy; hostname check already passed
         pass
     return True, "ok"
+
+
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """HTTP redirect handler that re-validates every hop against SSRF & HTTPS downgrade rules."""
+
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, reason = validate_source_url(newurl)
+        if not ok:
+            raise urllib.error.URLError(f"Blocked unsafe redirect ({reason}): {mask_secrets(newurl)}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def build_strict_tls_context() -> ssl.SSLContext:
@@ -227,8 +257,93 @@ def build_strict_tls_context() -> ssl.SSLContext:
     return ctx
 
 
+def compute_file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def extract_private_secrets(private_file_path: str) -> list[str]:
+    """Extract sensitive tokens/UUIDs/passwords from private_sources.local.json for leak auditing."""
+    secrets: list[str] = []
+    sources_data: list[dict] = []
+    raw_env = os.environ.get("VPN_SUB_PRIVATE_SOURCES", "").strip()
+    if raw_env:
+        try:
+            obj = json.loads(raw_env)
+            if isinstance(obj, dict):
+                sources_data.append(obj)
+        except Exception:
+            pass
+    if private_file_path and os.path.isfile(private_file_path):
+        try:
+            with open(private_file_path, "r", encoding="utf-8") as f:
+                obj = json.load(f)
+            if isinstance(obj, dict):
+                sources_data.append(obj)
+        except Exception:
+            pass
+
+    for data in sources_data:
+        for u in data.get("subscription_urls", []):
+            if isinstance(u, str) and len(u) > 12:
+                parts = urllib.parse.urlsplit(u)
+                if parts.path and len(parts.path) > 8:
+                    secrets.append(parts.path)
+                if parts.query:
+                    secrets.append(parts.query)
+        for uri in data.get("direct_uris", []):
+            if isinstance(uri, str) and "://" in uri:
+                parts = urllib.parse.urlsplit(uri)
+                if parts.username and len(parts.username) >= 8:
+                    secrets.append(parts.username)
+                if parts.password and len(parts.password) >= 6:
+                    secrets.append(parts.password)
+    return sorted(set(secrets))
+
+
+def audit_public_files_for_leaks(repo_dir: str, private_secrets: list[str] | None = None) -> list[str]:
+    """
+    Scan public reports, config, and logs to ensure zero private credentials, GitHub tokens,
+    or raw private URLs leaked into tracked/public outputs.
+    """
+    findings: list[str] = []
+    secret_list = list(private_secrets or [])
+    token_re = re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,})\b")
+    raw_cred_re = re.compile(r"(?i)(?:vless|trojan|hysteria2|hy2|ss)://(?!\*\*\*MASKED\*\*\*)[^@\s]+@")
+
+    # Public metadata/report files must NEVER contain raw proxy URIs or private credentials
+    non_uri_public_files = [
+        "status.json",
+        "report.md",
+        "manifest.json",
+        "sources.txt",
+        os.path.join("config", "settings.json"),
+    ]
+    for rel in non_uri_public_files:
+        fp = os.path.join(repo_dir, rel)
+        if not os.path.isfile(fp):
+            continue
+        with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+            body = f.read()
+        if token_re.search(body):
+            findings.append(f"token_leak_in:{rel}")
+        if raw_cred_re.search(body):
+            findings.append(f"raw_proxy_uri_in_metadata:{rel}")
+        for sec in secret_list:
+            if sec and sec in body:
+                findings.append(f"private_secret_leak_in:{rel}")
+
+    return findings
+
+
 class DomainRateLimiter:
-    """Thread-safe per-domain request rate limiter to avoid hammering upstream sources."""
+    """Thread-safe per-domain request rate limiter."""
 
     def __init__(self, max_per_sec: float = 2.0):
         self._min_interval = 1.0 / max(max_per_sec, 0.1)

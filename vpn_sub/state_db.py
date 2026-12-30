@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any
 
-from .models import NetworkType, ProbeResult, QualityState, ServerNode, SpeedResult
+from .models import AvailabilityWindows, NetworkType, ProbeResult, QualityState, ServerNode, SpeedResult
 
 
 SCHEMA_SQL = """
@@ -59,10 +59,15 @@ CREATE TABLE IF NOT EXISTS probe_history (
     dns_ok INTEGER NOT NULL,
     connect_ms REAL,
     tls_ms REAL,
+    ttfb_ms REAL,
     http_ms REAL,
     total_https_ms REAL,
     keepalive_med_ms REAL,
+    keepalive_p95_ms REAL,
+    keepalive_max_ms REAL,
     keepalive_min_ms REAL,
+    repeat_ttfb_med_ms REAL,
+    probes_attempted INTEGER NOT NULL DEFAULT 3,
     success_rate_pct REAL NOT NULL,
     latency_stddev_ms REAL,
     disconnect_count INTEGER NOT NULL DEFAULT 0,
@@ -164,6 +169,7 @@ class StateDB:
                 conn.close()
                 raise sqlite3.DatabaseError("PRAGMA quick_check failed")
             conn.executescript(SCHEMA_SQL)
+            self._migrate_schema(conn)
             conn.commit()
             return conn
         except sqlite3.DatabaseError:
@@ -176,6 +182,7 @@ class StateDB:
                     conn = self._connect_raw(self.db_path)
                     if self._verify_integrity(conn):
                         conn.executescript(SCHEMA_SQL)
+                        self._migrate_schema(conn)
                         conn.commit()
                         return conn
                     conn.close()
@@ -184,8 +191,23 @@ class StateDB:
             # Fallback to clean fresh database
             conn = self._connect_raw(self.db_path)
             conn.executescript(SCHEMA_SQL)
+            self._migrate_schema(conn)
             conn.commit()
             return conn
+
+    def _migrate_schema(self, conn: sqlite3.Connection):
+        """Safely add Stage-2 columns to existing SQLite databases without losing history."""
+        existing = {str(r[1]) for r in conn.execute("PRAGMA table_info(probe_history);").fetchall()}
+        additions = [
+            ("ttfb_ms", "REAL"),
+            ("keepalive_p95_ms", "REAL"),
+            ("keepalive_max_ms", "REAL"),
+            ("repeat_ttfb_med_ms", "REAL"),
+            ("probes_attempted", "INTEGER NOT NULL DEFAULT 3"),
+        ]
+        for col, col_type in additions:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE probe_history ADD COLUMN {col} {col_type};")
 
     def create_verified_backup(self) -> bool:
         """Create an atomic online SQLite backup after confirming integrity."""
@@ -332,37 +354,44 @@ class StateDB:
           - >= quarantine_fails consecutive failures -> Quarantine with cooldown backoff.
         """
         now = time.time()
-        self.conn.execute(
-            """
-            INSERT INTO probe_history(
-                server_id, probe_id, network_type, timestamp_utc, checked_ts,
-                success, dns_ok, connect_ms, tls_ms, http_ms, total_https_ms,
-                keepalive_med_ms, keepalive_min_ms, success_rate_pct, latency_stddev_ms,
-                disconnect_count, http_status, error_type, error_detail
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                probe.server_id,
-                probe.probe_id,
-                probe.network_type.value,
-                probe.timestamp_utc,
-                now,
-                1 if probe.success else 0,
-                1 if probe.dns_ok else 0,
-                probe.connect_ms,
-                probe.tls_ms,
-                probe.http_ms,
-                probe.total_https_ms,
-                probe.keepalive_med_ms,
-                probe.keepalive_min_ms,
-                probe.success_rate_pct,
-                probe.latency_stddev_ms,
-                probe.disconnect_count,
-                probe.http_status,
-                probe.error_type,
-                probe.error_detail,
-            ),
-        )
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT INTO probe_history(
+                    server_id, probe_id, network_type, timestamp_utc, checked_ts,
+                    success, dns_ok, connect_ms, tls_ms, ttfb_ms, http_ms, total_https_ms,
+                    keepalive_med_ms, keepalive_p95_ms, keepalive_max_ms, keepalive_min_ms,
+                    repeat_ttfb_med_ms, probes_attempted, success_rate_pct, latency_stddev_ms,
+                    disconnect_count, http_status, error_type, error_detail
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    probe.server_id,
+                    probe.probe_id,
+                    probe.network_type.value,
+                    probe.timestamp_utc,
+                    now,
+                    1 if probe.success else 0,
+                    1 if probe.dns_ok else 0,
+                    probe.connect_ms,
+                    probe.tls_ms,
+                    probe.ttfb_ms,
+                    probe.http_ms,
+                    probe.total_https_ms,
+                    probe.keepalive_med_ms,
+                    probe.keepalive_p95_ms,
+                    probe.keepalive_max_ms,
+                    probe.keepalive_min_ms,
+                    probe.repeat_ttfb_med_ms,
+                    max(1, int(probe.probes_attempted or 1)),
+                    probe.success_rate_pct,
+                    probe.latency_stddev_ms,
+                    probe.disconnect_count,
+                    probe.http_status,
+                    probe.error_type,
+                    probe.error_detail,
+                ),
+            )
 
         row = self.get_server_row(probe.server_id)
         if not row:
@@ -478,19 +507,77 @@ class StateDB:
         self.conn.execute("UPDATE servers SET last_speed_ts = ? WHERE server_id = ?", (now, speed.server_id))
         self.conn.commit()
 
+    def get_availability_windows(
+        self,
+        server_id: str,
+        max_ms: float = 400.0,
+        now_ts: float | None = None,
+    ) -> AvailabilityWindows:
+        """Compute genuine 24h, 7d, and 30d availability percentages and 7d disconnect frequency from SQLite history."""
+        now = now_ts if now_ts is not None else time.time()
+        cut_24h = now - 86400
+        cut_7d = now - (7 * 86400)
+        cut_30d = now - (30 * 86400)
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT checked_ts, success, keepalive_med_ms, total_https_ms, disconnect_count, probes_attempted
+                FROM probe_history
+                WHERE server_id = ? AND checked_ts >= ?
+                ORDER BY checked_ts DESC
+                """,
+                (server_id, cut_30d),
+            ).fetchall()
+
+        c24_ok = c24_tot = 0
+        c7_ok = c7_tot = 0
+        c30_ok = c30_tot = 0
+        disc_7d = 0
+        att_7d = 0
+
+        for r in rows:
+            ts = float(r["checked_ts"])
+            eff = r["keepalive_med_ms"] if r["keepalive_med_ms"] is not None else r["total_https_ms"]
+            is_ok = int(r["success"]) == 1 and eff is not None and float(eff) <= max_ms
+            c30_tot += 1
+            if is_ok:
+                c30_ok += 1
+            if ts >= cut_7d:
+                c7_tot += 1
+                if is_ok:
+                    c7_ok += 1
+                disc_7d += int(r["disconnect_count"] or 0)
+                att_7d += max(1, int(r["probes_attempted"] or 3))
+            if ts >= cut_24h:
+                c24_tot += 1
+                if is_ok:
+                    c24_ok += 1
+
+        return AvailabilityWindows(
+            uptime_24h_pct=round((c24_ok / c24_tot) * 100.0, 2) if c24_tot else None,
+            samples_24h=c24_tot,
+            uptime_7d_pct=round((c7_ok / c7_tot) * 100.0, 2) if c7_tot else None,
+            samples_7d=c7_tot,
+            uptime_30d_pct=round((c30_ok / c30_tot) * 100.0, 2) if c30_tot else None,
+            samples_30d=c30_tot,
+            disconnect_rate_pct=round((disc_7d / att_7d) * 100.0, 2) if att_7d else 0.0,
+            total_disconnects_7d=disc_7d,
+        )
+
     def get_rolling_uptime_pct(self, server_id: str, window: int = 20, max_ms: float = 400.0) -> float:
-        rows = self.conn.execute(
-            """
-            SELECT success, keepalive_med_ms, total_https_ms
-            FROM probe_history
-            WHERE server_id = ?
-            ORDER BY checked_ts DESC
-            LIMIT ?
-            """,
-            (server_id, window),
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT success, keepalive_med_ms, total_https_ms
+                FROM probe_history
+                WHERE server_id = ?
+                ORDER BY checked_ts DESC
+                LIMIT ?
+                """,
+                (server_id, window),
+            ).fetchall()
         if not rows:
-            return 50.0
+            return 0.0
         ok = 0
         for r in rows:
             eff = r["keepalive_med_ms"] if r["keepalive_med_ms"] is not None else r["total_https_ms"]
@@ -540,8 +627,9 @@ class StateDB:
         rows = self.conn.execute("SELECT state, COUNT(*) AS cnt FROM servers GROUP BY state").fetchall()
         return {str(r["state"]): int(r["cnt"]) for r in rows}
 
-    def prune_old_history(self, keep_days: int = 14):
+    def prune_old_history(self, keep_days: int = 35):
         cutoff = time.time() - (keep_days * 86400)
-        self.conn.execute("DELETE FROM probe_history WHERE checked_ts < ?", (cutoff,))
-        self.conn.execute("DELETE FROM speed_history WHERE checked_ts < ?", (cutoff,))
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute("DELETE FROM probe_history WHERE checked_ts < ?", (cutoff,))
+            self.conn.execute("DELETE FROM speed_history WHERE checked_ts < ?", (cutoff,))
+            self.conn.commit()

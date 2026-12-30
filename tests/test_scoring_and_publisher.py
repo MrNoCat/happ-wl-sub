@@ -57,10 +57,12 @@ def _make_q(
             "mode": "auto" if trans == "xhttp" else "",
         }
     )
+    import zlib
+    oct4 = 10 + (zlib.crc32(sid.encode("utf-8")) % 220)
     node = ServerNode(
         server_id=sid, protocol_type=proto, protocol_family=fam,
-        host=f"95.85.226.{10 + abs(hash(sid)) % 200}",
-        resolved_ipv4=f"95.85.226.{10 + abs(hash(sid)) % 200}",
+        host=f"95.85.226.{oct4}",
+        resolved_ipv4=f"95.85.226.{oct4}",
         port=443, transport=trans, security=sec, sni="yandex.ru",
         raw_remark=cc, source="test", country_iso=cc, params=params,
     )
@@ -142,6 +144,15 @@ class TestScoringAndPublisher(unittest.TestCase):
         self.assertIn("🇪🇺 LTE | Резерв #1", names)
         # Never creates fake non-existent Estonia/Switzerland slots!
         self.assertFalse(any("Estonia" in n or "Switzerland" in n for n in names))
+
+    def test_resilience_floor_adds_distinct_backups_only_when_under_5_slots(self):
+        # 6 distinct DE servers -> resilience floor fills up to 5 distinct backups (never 1 single SPOF!)
+        same_country = [_make_q(f"de_{i}", "DE", ProtocolType.SHADOWSOCKS, ms=70.0 + i) for i in range(6)]
+        slots = organize_main_slots(same_country, min_resilience_slots=5)
+        self.assertEqual(len(slots), 5)
+        self.assertEqual(slots[0].display_name, "🇩🇪 Germany | Shadowsocks")
+        self.assertEqual(slots[1].display_name, "🇩🇪 Germany | Shadowsocks #2")
+        self.assertEqual(len({s.node.resolved_ipv4 for s in slots}), 5)
 
     def test_atomic_publisher_creates_all_7_feeds_and_preserves_last_good_on_empty(self):
         with tempfile.TemporaryDirectory() as td:
