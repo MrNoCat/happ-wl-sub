@@ -1,29 +1,23 @@
 # ⚡ Fast Happ Whitelist Subscription (`happ-wl-sub`)
 
-Автоматическая сборка подписки для **Happ** из публичных VLESS-ключей с обходом «белых списков» (антизаглушек), проверенных через реальное ядро **Xray-core** по **HTTPS HEAD ≤ 200 мс** (`https://www.gstatic.com/generate_204`) + **HTTP HEAD** (`http://cp.cloudflare.com/generate_204`).
+Автоматическая сборка подписки для **Happ** из публичных VLESS-антизаглушек (обход «белых списков»), проверенных через официальное ядро **Xray-core** реальным **Proxy `HTTPS HEAD` ≤ 400 мс** (`https://www.gstatic.com/generate_204`), до **8 уникальных серверов** + сервер **`Auto - Самый быстрый ⚡`** всегда первым в списке.
 
-## Как это работает
-1. GitHub Actions (`.github/workflows/update-sub.yml`) каждые **2 часа** запускает `scripts/build_sub.py`.
-2. Скрипт скачивает актуальные списки антизаглушек из `sources.txt` и официальное ядро `XTLS/Xray-core`.
-3. Все уникальные VLESS-ключи проходят двухэтапную проверку:
-   - **Этап 1:** параллельный `HTTPS HEAD` (`204 OK`) через Xray.
-   - **Этап 2:** последовательный контрольный замер (3× `HTTPS HEAD` + 2× `HTTP HEAD`) для отбора уникальных серверов (`host:port`) с медианой **≤ 200 мс** (до 5 штук).
-4. Обновлённые `sub.txt`, `sub_base64.txt` и `status.json` автоматически коммитятся в репозиторий.
+## Какую ссылку добавить в Happ
 
-## Ссылка для добавления в Happ
-После публикации репозитория на GitHub (`<USERNAME>/<REPO>`) откройте **Happ** → **`+`** → **Добавить по ссылке** и вставьте:
+В репозитории автоматически обновляются три варианта подписки — выберите подходящий:
 
-```text
-https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub.txt
-```
+1. **`sub_auto_x26.json`** *(рекомендуется для актуального Happ с Xray 26.12+)* — **настоящий динамический `Auto - Самый быстрый ⚡`** на базе Xray `burstObservatory` + балансировщика `leastPing`: каждые 30 сек сам замеряет пинг по всем 8 антизаглушкам и мгновенно переключает трафик на самую быструю рабочую (плюс ниже в списке доступны все 8 серверов по отдельности):
+   ```text
+   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub_auto_x26.json
+   ```
+2. **`sub_auto.json`** *(для Happ со встроенным Xray 25–26.11, если `sub_auto_x26.json` выдаст ошибку формата)* — тот же динамический `Auto - Самый быстрый ⚡` (`leastPing`) + 8 серверов, но в классическом формате `settings.vnext`:
+   ```text
+   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub_auto.json
+   ```
+3. **`sub.txt`** *(универсальный VLESS-формат — работает на абсолютно любой версии Happ и применяет ваши правила маршрутизации Happ)* — первой строкой всегда идёт `Auto - Самый быстрый ⚡` (автоматически указывает на №1 по замерам), ниже 8 быстрых узлов, плюс вшиты директивы `#ping-type: proxy-head` и `#subscription-autoconnect-type: lowestdelay`:
+   ```text
+   https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub.txt
+   ```
 
-Если нужен Base64-формат:
-```text
-https://raw.githubusercontent.com/<USERNAME>/<REPO>/main/sub_base64.txt
-```
-
-## Ручной запуск / настройка порога
-- **В GitHub:** вкладка **Actions** → *Update Fast Happ Whitelist Subscription* → **Run workflow** (можно задать `max_ms` и `limit`).
-- **Локально на ПК (замер пинга прямо с вашего провайдера):** запустите `update_local_and_push.bat`.
-
-> **Важно про пинг в GitHub Actions:** облачные раннеры GitHub находятся в дата-центрах США/Европы, поэтому измеренный ими пинг отражает скорость туннеля с серверов GitHub (и гарантирует, что узел реально живой и быстрый), но может отличаться от задержки с вашего мобильного оператора в РФ. Если на раннере все узлы окажутся > 200 мс, старый рабочий `sub.txt` сохранится и не затрётся пустым файлом; при необходимости порог можно увеличить при запуске workflow.
+## Автообновление 24/7
+GitHub Actions (`.github/workflows/update-sub.yml`) каждые **2 часа** перепроверяет все источники из `sources.txt` и обновляет подписки. Также можно запустить вручную во вкладке **Actions** → *Run workflow* (параметры `max_ms` и `limit`) или локально на ПК файлом `update_local_and_push.bat`.

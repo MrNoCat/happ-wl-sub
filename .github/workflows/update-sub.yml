@@ -9,11 +9,11 @@ on:
       max_ms:
         description: "Максимальная задержка HTTPS HEAD (мс)"
         required: false
-        default: "200"
+        default: "400"
       limit:
-        description: "Количество ключей в подписке"
+        description: "Количество уникальных антизаглушек в подписке"
         required: false
-        default: "5"
+        default: "8"
 
 permissions:
   contents: write
@@ -34,15 +34,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build verified fast subscription (Xray HTTPS HEAD)
+      - name: Build verified fast subscription (Xray HTTPS HEAD + Auto leastPing)
         env:
-          MAX_MS: ${{ inputs.max_ms || '200' }}
-          LIMIT: ${{ inputs.limit || '5' }}
+          MAX_MS: ${{ inputs.max_ms || '400' }}
+          LIMIT: ${{ inputs.limit || '8' }}
         run: |
           python3 scripts/build_sub.py \
             --sources sources.txt \
             --output sub.txt \
             --output-b64 sub_base64.txt \
+            --output-json sub_auto.json \
+            --output-json-x26 sub_auto_x26.json \
             --status status.json \
             --max-ms "$MAX_MS" \
             --limit "$LIMIT"
@@ -51,7 +53,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add sub.txt sub_base64.txt status.json
+          git add sub.txt sub_base64.txt sub_auto.json sub_auto_x26.json status.json
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else

@@ -4,10 +4,18 @@ Automated Happ VLESS whitelist-bypass ("antizaglushka") subscription builder.
 
 - Fetches public whitelist-bypass VLESS lists from sources.txt
 - Launches official Xray-core in batches and runs real end-to-end Proxy HTTPS HEAD checks
-  (https://www.gstatic.com/generate_204) + HTTP HEAD checks (http://cp.cloudflare.com/generate_204)
-- Filters strictly to fast working nodes (median HTTPS HEAD <= --max-ms, default 200 ms)
-- Deduplicates by host:port so all selected nodes are distinct servers
-- Outputs Happ-compatible sub.txt, sub_base64.txt, and status.json
+  (https://www.gstatic.com/generate_204)
+- Filters strictly to fast working nodes (median HTTPS HEAD <= --max-ms, default 400 ms)
+- Deduplicates by host:port so all selected nodes (default 8) are distinct servers
+- Generates:
+  1. sub_auto.json      — Happ JSON Array subscription (Xray <=26.11 vnext format) with
+                          "Auto - Самый быстрый ⚡" ALWAYS first (real Xray burstObservatory + leastPing
+                          balancer across all 8 nodes) + all 8 individual nodes below it
+  2. sub_auto_x26.json  — Same Happ JSON Array subscription in Xray 26.12+ flat settings format
+  3. sub.txt            — Universal Happ plain-text subscription (works on ALL Happ versions) with
+                          "Auto - Самый быстрый ⚡" first + Happ proxy-head & lowestdelay headers + all 8 nodes
+  4. sub_base64.txt     — Base64-encoded version of sub.txt node list
+  5. status.json        — Detailed benchmark telemetry
 """
 
 import argparse
@@ -25,7 +33,6 @@ import socket
 import ssl
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.parse
@@ -33,9 +40,11 @@ import urllib.request
 import zipfile
 
 
-PROFILE_TITLE = "⚡ Антизаглушка ≤200ms"
+PROFILE_TITLE_TEMPLATE = "⚡ Антизаглушка ≤{max_ms}ms"
+AUTO_REMARK = "Auto - Самый быстрый ⚡"
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
+GSTATIC_URL = f"https://{GSTATIC_HOST}{GSTATIC_PATH}"
 CF_HOST = "cp.cloudflare.com"
 CF_PATH = "/generate_204"
 
@@ -55,7 +64,6 @@ def ensure_xray(explicit_path: str | None = None) -> str:
     if in_path:
         return in_path
 
-    # Download official latest XTLS/Xray-core release
     arch = platform.machine().lower()
     if system == "windows":
         asset_name = "Xray-windows-64.zip"
@@ -69,7 +77,7 @@ def ensure_xray(explicit_path: str | None = None) -> str:
     print(f"Downloading latest XTLS/Xray-core ({asset_name})...", flush=True)
     req = urllib.request.Request(
         "https://api.github.com/repos/XTLS/Xray-core/releases/latest",
-        headers={"User-Agent": "happ-wl-sub/1.0"},
+        headers={"User-Agent": "happ-wl-sub/2.0"},
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
         rel = json.loads(resp.read().decode("utf-8"))
@@ -84,7 +92,7 @@ def ensure_xray(explicit_path: str | None = None) -> str:
 
     os.makedirs("xray_bin", exist_ok=True)
     zip_path = os.path.join("xray_bin", asset_name)
-    req_dl = urllib.request.Request(download_url, headers={"User-Agent": "happ-wl-sub/1.0"})
+    req_dl = urllib.request.Request(download_url, headers={"User-Agent": "happ-wl-sub/2.0"})
     with urllib.request.urlopen(req_dl, timeout=60) as r, open(zip_path, "wb") as out:
         shutil.copyfileobj(r, out)
 
@@ -101,12 +109,13 @@ def ensure_xray(explicit_path: str | None = None) -> str:
 
 
 def detect_xray_flat_vless(xray_exe: str) -> bool:
-    """Xray 26+ migrated VLESS outbound from settings.vnext to flat settings."""
+    """Xray 26.12+ removed settings.vnext in favor of flat settings."""
     try:
         out = subprocess.check_output([xray_exe, "version"], text=True, timeout=5)
-        m = re.search(r"Xray\s+(\d+)\.", out)
+        m = re.search(r"Xray\s+(\d+)\.(\d+)\.", out)
         if m:
-            return int(m.group(1)) >= 26
+            major, minor = int(m.group(1)), int(m.group(2))
+            return (major > 26) or (major == 26 and minor >= 12)
     except Exception:
         pass
     return True
@@ -137,7 +146,39 @@ def is_valid_public_host(host: str) -> bool:
         return "." in host
 
 
-def vless_to_outbound(line: str, tag: str, flat_vless: bool = True) -> dict | None:
+def build_vless_outbound_from_parts(parts: dict, tag: str, flat_vless: bool) -> dict:
+    if flat_vless:
+        settings_obj: dict = {
+            "address": parts["host"],
+            "port": int(parts["port"]),
+            "id": parts["uuid"],
+            "encryption": "none",
+        }
+        if parts["valid_flow"]:
+            settings_obj["flow"] = parts["valid_flow"]
+    else:
+        user_obj: dict = {"id": parts["uuid"], "encryption": "none"}
+        if parts["valid_flow"]:
+            user_obj["flow"] = parts["valid_flow"]
+        settings_obj = {
+            "vnext": [
+                {
+                    "address": parts["host"],
+                    "port": int(parts["port"]),
+                    "users": [user_obj],
+                }
+            ]
+        }
+
+    return {
+        "tag": tag,
+        "protocol": "vless",
+        "settings": settings_obj,
+        "streamSettings": json.loads(json.dumps(parts["stream"])),
+    }
+
+
+def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
     line = line.strip()
     if not line.startswith("vless://"):
         return None
@@ -192,21 +233,6 @@ def vless_to_outbound(line: str, tag: str, flat_vless: bool = True) -> dict | No
 
         valid_flow = flow if (flow in ("xtls-rprx-vision", "xtls-rprx-vision-udp443") and net in ("tcp", "raw")) else ""
 
-        if flat_vless:
-            settings_obj = {
-                "address": host,
-                "port": int(port),
-                "id": uuid,
-                "encryption": "none",
-            }
-            if valid_flow:
-                settings_obj["flow"] = valid_flow
-        else:
-            user_obj = {"id": uuid, "encryption": "none"}
-            if valid_flow:
-                user_obj["flow"] = valid_flow
-            settings_obj = {"vnext": [{"address": host, "port": int(port), "users": [user_obj]}]}
-
         stream: dict = {"network": net, "security": sec}
         if sec == "reality":
             rs = {
@@ -250,12 +276,14 @@ def vless_to_outbound(line: str, tag: str, flat_vless: bool = True) -> dict | No
                 hs["host"] = host_hdr
             stream["httpupgradeSettings"] = hs
 
-        outbound = {
-            "tag": tag,
-            "protocol": "vless",
-            "settings": settings_obj,
-            "streamSettings": stream,
+        parts = {
+            "host": host,
+            "port": int(port),
+            "uuid": uuid,
+            "valid_flow": valid_flow,
+            "stream": stream,
         }
+        outbound = build_vless_outbound_from_parts(parts, "tmp", flat_vless=flat_vless)
         name = urllib.parse.unquote(u.fragment).strip() if u.fragment else f"{host}:{port}"
         return {
             "raw": line,
@@ -266,6 +294,7 @@ def vless_to_outbound(line: str, tag: str, flat_vless: bool = True) -> dict | No
             "sni": sni,
             "type": net,
             "name": name,
+            "parts": parts,
             "outbound": outbound,
         }
     except Exception:
@@ -296,7 +325,7 @@ def proxy_head_https(proxy_port: int, target_host: str = GSTATIC_HOST, target_pa
                 pass
 
 
-def proxy_head_http(proxy_port: int, target_host: str = CF_HOST, target_path: str = CF_PATH, timeout: float = 3.0):
+def proxy_head_http(proxy_port: int, target_host: str = CF_HOST, target_path: str = CF_PATH, timeout: float = 2.0):
     t0 = time.perf_counter()
     conn = None
     try:
@@ -318,7 +347,7 @@ def proxy_head_http(proxy_port: int, target_host: str = CF_HOST, target_path: st
                 pass
 
 
-def build_xray_config(nodes: list[dict], base_port: int) -> dict:
+def build_xray_bench_config(nodes: list[dict], base_port: int) -> dict:
     inbounds, outbounds, rules = [], [], []
     for idx, node in enumerate(nodes):
         in_tag = f"in_{idx}"
@@ -335,7 +364,7 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
     if not nodes:
         return []
 
-    cfg = build_xray_config(nodes, base_port)
+    cfg = build_xray_bench_config(nodes, base_port)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
         cfg_path = tf.name
@@ -400,7 +429,7 @@ def run_xray_screen_batch(xray_exe: str, nodes: list[dict], base_port: int = 240
 def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 25000) -> list[dict]:
     if not nodes:
         return []
-    cfg = build_xray_config(nodes, base_port)
+    cfg = build_xray_bench_config(nodes, base_port)
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(cfg, tf)
         cfg_path = tf.name
@@ -427,14 +456,13 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
             p = base_port + idx
             https_times = []
             for _ in range(3):
-                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=2.2)
+                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=2.5)
                 if dt is None:
                     break
                 https_times.append(dt)
             if len(https_times) < 3:
                 continue
 
-            # Optional HTTP HEAD check for informational logging (never rejects valid HTTPS-only proxies)
             http_dt, _ = proxy_head_http(p, CF_HOST, CF_PATH, timeout=2.0)
 
             https_times.sort()
@@ -459,8 +487,138 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
             pass
 
 
-def rename_vless_uri(base_uri: str, label: str) -> str:
-    return f"{base_uri}#{urllib.parse.quote(label, safe='')}"
+def build_happ_json_inbounds() -> list[dict]:
+    """Explicit socks + http inbounds for cross-platform Happ compatibility (iOS, Android, Desktop)."""
+    return [
+        {
+            "tag": "socks-in",
+            "listen": "127.0.0.1",
+            "port": 10808,
+            "protocol": "socks",
+            "settings": {"auth": "noauth", "udp": True},
+            "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
+        },
+        {
+            "tag": "http-in",
+            "listen": "127.0.0.1",
+            "port": 10809,
+            "protocol": "http",
+            "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
+        },
+    ]
+
+
+def build_happ_json_dns() -> dict:
+    return {
+        "servers": [
+            "1.1.1.1",
+            "8.8.8.8",
+        ],
+        "queryStrategy": "UseIPv4",
+    }
+
+
+def build_auto_fastest_config(selected: list[dict], flat_vless: bool) -> dict:
+    """
+    Build the 'Auto - Самый быстрый ⚡' Xray JSON config:
+    Uses burstObservatory + leastPing balancer across all selected anti-whitelist nodes,
+    with fallbackTag='proxy-1' (the fastest measured server) for instant zero-wait startup.
+    """
+    outbounds = []
+    for idx, node in enumerate(selected, 1):
+        outbounds.append(build_vless_outbound_from_parts(node["parts"], f"proxy-{idx}", flat_vless=flat_vless))
+    outbounds.append({"tag": "direct", "protocol": "freedom"})
+
+    return {
+        "remarks": AUTO_REMARK,
+        "meta": {
+            "serverDescription": f"Автовыбор самой быстрой антизаглушки из {len(selected)} (leastPing)",
+        },
+        "log": {"loglevel": "warning"},
+        "dns": build_happ_json_dns(),
+        "inbounds": build_happ_json_inbounds(),
+        "outbounds": outbounds,
+        "burstObservatory": {
+            "subjectSelector": ["proxy-"],
+            "pingConfig": {
+                "destination": GSTATIC_URL,
+                "connectivity": "",
+                "interval": "30s",
+                "sampling": 3,
+                "timeout": "3s",
+            },
+        },
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "balancers": [
+                {
+                    "tag": "auto-fastest",
+                    "selector": ["proxy-"],
+                    "fallbackTag": "proxy-1",
+                    "strategy": {"type": "leastPing"},
+                }
+            ],
+            "rules": [
+                {
+                    "type": "field",
+                    "ip": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"],
+                    "outboundTag": "direct",
+                },
+                {
+                    "type": "field",
+                    "network": "tcp,udp",
+                    "balancerTag": "auto-fastest",
+                },
+            ],
+        },
+    }
+
+
+def build_single_node_config(node: dict, label: str, flat_vless: bool) -> dict:
+    outbound = build_vless_outbound_from_parts(node["parts"], "proxy", flat_vless=flat_vless)
+    return {
+        "remarks": label,
+        "meta": {
+            "serverDescription": f"HTTPS HEAD {int(round(node['https_head_med']))}ms · {node['security'].upper()}/{node['type']}",
+        },
+        "log": {"loglevel": "warning"},
+        "dns": build_happ_json_dns(),
+        "inbounds": build_happ_json_inbounds(),
+        "outbounds": [
+            outbound,
+            {"tag": "direct", "protocol": "freedom"},
+        ],
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": [
+                {
+                    "type": "field",
+                    "ip": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"],
+                    "outboundTag": "direct",
+                },
+                {
+                    "type": "field",
+                    "network": "tcp,udp",
+                    "outboundTag": "proxy",
+                },
+            ],
+        },
+    }
+
+
+def build_happ_json_subscription(selected: list[dict], labels: list[str], flat_vless: bool) -> list[dict]:
+    configs = [build_auto_fastest_config(selected, flat_vless=flat_vless)]
+    for node, label in zip(selected, labels):
+        configs.append(build_single_node_config(node, label, flat_vless=flat_vless))
+    return configs
+
+
+def rename_vless_uri(base_uri: str, label: str, description: str | None = None) -> str:
+    frag = urllib.parse.quote(label, safe="")
+    if description:
+        desc_b64 = base64.b64encode(description.encode("utf-8")).decode("ascii")
+        frag = f"{frag}?serverDescription={urllib.parse.quote(desc_b64, safe='')}"
+    return f"{base_uri}#{frag}"
 
 
 def load_sources(path: str) -> list[str]:
@@ -474,17 +632,19 @@ def load_sources(path: str) -> list[str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build fast Happ VLESS whitelist-bypass subscription.")
+    parser = argparse.ArgumentParser(description="Build fast Happ VLESS whitelist-bypass subscription with Auto fastest selector.")
     parser.add_argument("--sources", default="sources.txt", help="Path to sources list file")
     parser.add_argument("--output", default="sub.txt", help="Output plain-text Happ subscription path")
     parser.add_argument("--output-b64", default="sub_base64.txt", help="Output Base64 subscription path")
+    parser.add_argument("--output-json", default="sub_auto.json", help="Output Happ JSON Array subscription (Xray <=26.11 vnext)")
+    parser.add_argument("--output-json-x26", default="sub_auto_x26.json", help="Output Happ JSON Array subscription (Xray 26.12+ flat)")
     parser.add_argument("--status", default="status.json", help="Output JSON status report path")
-    parser.add_argument("--max-ms", type=float, default=200.0, help="Maximum median HTTPS HEAD latency in ms")
-    parser.add_argument("--fallback-max-ms", type=float, default=500.0, help="Fallback max ms if 0 nodes pass --max-ms (e.g. distant CI runner); 0 disables fallback")
-    parser.add_argument("--limit", type=int, default=5, help="Maximum number of nodes in subscription")
+    parser.add_argument("--max-ms", type=float, default=400.0, help="Maximum median HTTPS HEAD latency in ms")
+    parser.add_argument("--fallback-max-ms", type=float, default=700.0, help="Fallback max ms if 0 nodes pass --max-ms; 0 disables fallback")
+    parser.add_argument("--limit", type=int, default=8, help="Maximum number of distinct servers in subscription")
     parser.add_argument("--batch-size", type=int, default=80, help="Xray batch size for initial screening")
     parser.add_argument("--xray", default=None, help="Explicit path to xray binary")
-    parser.add_argument("--preserve-on-empty", action="store_true", default=True, help="Keep existing sub.txt if 0 nodes qualify")
+    parser.add_argument("--preserve-on-empty", action="store_true", default=True, help="Keep existing files if 0 nodes qualify")
     args = parser.parse_args()
 
     xray_exe = ensure_xray(args.xray)
@@ -502,7 +662,7 @@ def main():
             text = fetch_text(url, timeout=15)
             added = 0
             for line in text.splitlines():
-                parsed = vless_to_outbound(line, "tmp", flat_vless=flat_vless)
+                parsed = parse_vless(line, flat_vless=flat_vless)
                 if parsed and parsed["base_uri"] not in seen_uris:
                     seen_uris.add(parsed["base_uri"])
                     parsed["source"] = short_name
@@ -539,10 +699,9 @@ def main():
         if len(stage2_candidates) >= 40:
             break
 
-    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD + 2x HTTP HEAD) on {len(stage2_candidates)} distinct servers...", flush=True)
+    print(f"Stage 2 sequential benchmark (3x HTTPS HEAD) on {len(stage2_candidates)} distinct servers...", flush=True)
     verified = benchmark_sequential(xray_exe, stage2_candidates, base_port=25000)
 
-    # Strictly filter <= args.max_ms and pick top args.limit distinct host:port nodes
     used_fallback = False
     selected = [n for n in verified if n["https_head_med"] <= args.max_ms][: args.limit]
     if not selected and args.fallback_max_ms > args.max_ms:
@@ -551,7 +710,7 @@ def main():
             used_fallback = True
 
     mode_str = f"fallback <= {args.fallback_max_ms:.0f}ms" if used_fallback else f"strict <= {args.max_ms:.0f}ms"
-    print(f"\nVerified total: {len(verified)} | Selected ({mode_str}): {len(selected)}", flush=True)
+    print(f"\nVerified total: {len(verified)} | Selected ({mode_str}): {len(selected)}/{args.limit}", flush=True)
     for idx, n in enumerate(selected, 1):
         http_s = f"{n['http_head_min']:.1f}ms" if n["http_head_min"] is not None else "n/a"
         print(
@@ -570,6 +729,7 @@ def main():
         "stage1_working": len(working),
         "stage2_verified": len(verified),
         "selected_count": len(selected),
+        "auto_server_name": AUTO_REMARK,
         "sources": source_stats,
         "selected": [
             {
@@ -592,21 +752,49 @@ def main():
         json.dump(status_data, f, ensure_ascii=False, indent=2)
 
     if not selected and args.preserve_on_empty and os.path.isfile(args.output):
-        print(f"WARNING: 0 nodes <= {args.max_ms}ms found. Preserving existing {args.output}.", flush=True)
+        print(f"WARNING: 0 nodes qualified. Preserving existing subscription files.", flush=True)
         return
 
-    title_b64 = base64.b64encode(PROFILE_TITLE.encode("utf-8")).decode("ascii")
+    # Build concise display labels (Happ truncates URI titles at ~30 chars)
+    labels: list[str] = []
+    for idx, n in enumerate(selected, 1):
+        clean_name = re.sub(r"\s+", " ", n["name"]).strip()
+        short_clean = clean_name[:20].strip()
+        labels.append(f"⚡ {int(round(n['https_head_med']))}ms | {short_clean}")
+
+    # 1 & 2. Happ JSON Array subscriptions with real dynamic "Auto - Самый быстрый ⚡" (leastPing) FIRST
+    json_vnext = build_happ_json_subscription(selected, labels, flat_vless=False)
+    with open(args.output_json, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(json_vnext, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    json_x26 = build_happ_json_subscription(selected, labels, flat_vless=True)
+    with open(args.output_json_x26, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(json_x26, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
+    profile_title = PROFILE_TITLE_TEMPLATE.format(max_ms=int(args.max_ms))
+    title_b64 = base64.b64encode(profile_title.encode("utf-8")).decode("ascii")
     header_lines = [
         f"#profile-title: base64:{title_b64}",
         "#profile-update-interval: 2",
+        "#ping-type: proxy-head",
+        f"#check-url-via-proxy: {GSTATIC_URL}",
+        "#subscription-autoconnect: 1",
+        "#subscription-autoconnect-type: lowestdelay",
         "#subscription-userinfo: upload=0; download=0; total=0; expire=0",
-        f"#announce: Обновлено {now_iso} | Фильтр HTTPS HEAD <= {int(args.max_ms)}ms ({len(selected)}/{args.limit})",
+        f"#announce: Обновлено {now_iso} | HTTPS HEAD <= {int(args.max_ms)}ms ({len(selected)}/{args.limit}) + Auto",
     ]
 
     vless_lines = []
-    for idx, n in enumerate(selected, 1):
-        clean_name = re.sub(r"\s+", " ", n["name"]).strip()
-        label = f"⚡ {int(round(n['https_head_med']))}ms | {clean_name}"
+    if selected:
+        # Always FIRST in sub.txt: "Auto - Самый быстрый ⚡" pointing to the #1 fastest verified server
+        best = selected[0]
+        auto_desc = f"Топ-1 сейчас: {int(round(best['https_head_med']))}ms ({best['name'][:24]})"
+        vless_lines.append(rename_vless_uri(best["base_uri"], AUTO_REMARK, description=auto_desc))
+
+    for n, label in zip(selected, labels):
         vless_lines.append(rename_vless_uri(n["base_uri"], label))
 
     plain_content = "\n".join(header_lines + vless_lines) + "\n"
@@ -617,7 +805,10 @@ def main():
     with open(args.output_b64, "w", encoding="utf-8", newline="\n") as f:
         f.write(b64_content + "\n")
 
-    print(f"Saved {len(vless_lines)} nodes to {args.output} and {args.output_b64}", flush=True)
+    print(
+        f"Saved {len(selected)} servers + '{AUTO_REMARK}' to {args.output_json}, {args.output_json_x26}, {args.output}, {args.output_b64}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
