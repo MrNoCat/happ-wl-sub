@@ -517,7 +517,10 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
                 "fingerprint": fp,
             }
             if alpn_raw:
-                ts["alpn"] = [x.strip() for x in alpn_raw.split(",") if x.strip()]
+                cleaned_alpn = alpn_raw.strip("[]")
+                alpn_list = [x.strip().strip("\"'") for x in cleaned_alpn.split(",") if x.strip().strip("\"'")]
+                if alpn_list:
+                    ts["alpn"] = alpn_list
             stream["tlsSettings"] = ts
 
         if net == "ws":
@@ -592,13 +595,21 @@ def proxy_head_https_keepalive(proxy_port: int, target_host: str = GSTATIC_HOST,
         for i in range(samples):
             t0 = time.perf_counter()
             conn_hdr = "close" if i == samples - 1 else "keep-alive"
-            conn.request("HEAD", target_path, headers={"Host": target_host, "Connection": conn_hdr, "User-Agent": "Happ/2.0"})
-            r = conn.getresponse()
-            r.read()
-            dt = round((time.perf_counter() - t0) * 1000.0, 1)
-            if r.status not in (200, 204):
+            try:
+                conn.request("HEAD", target_path, headers={"Host": target_host, "Connection": conn_hdr, "User-Agent": "Happ/2.0"})
+                r = conn.getresponse()
+                r.read()
+                dt = round((time.perf_counter() - t0) * 1000.0, 1)
+                if r.status not in (200, 204):
+                    break
+                times.append(dt)
+            except Exception:
+                # Server/target closed keep-alive socket; fall back to a fresh HTTPS HEAD probe
+                dt_fb, _ = proxy_head_https(proxy_port, target_host, target_path, timeout=timeout)
+                if dt_fb is None:
+                    break
+                times.append(dt_fb)
                 break
-            times.append(dt)
         return cold_ms, times
     except Exception:
         return None, []
