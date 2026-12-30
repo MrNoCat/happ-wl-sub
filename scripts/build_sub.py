@@ -16,7 +16,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import automation, benchmark, publish, xray
-from scripts.profiles import FORMATS, LIBRESPEED, inventory, origin_url
+from scripts.profiles import FORMATS, inventory, origin_url
 from scripts.quality import Policy
 
 logger = logging.getLogger(__name__)
@@ -36,8 +36,6 @@ def summary(root):
         for k in ("verification_state", "last_success_utc", "valid_until_utc", "selected_count")
     }
     output["stale"] = publish.expired(report, now()) or report.get("stale", True)
-    if "no_match" in report:
-        output["no_match"] = report["no_match"]
     history = root / ".state/history.json"
     if history.exists():
         try:
@@ -64,7 +62,9 @@ def run(args):
                 xray.verify({k: bundle[k] for k in FORMATS}, binaries)
             summary(root)
             return 2 if publish.expired(report, now()) else 0
-        origin = origin_url(args.origin or LIBRESPEED)
+        if not args.origin:
+            raise ValueError("Set PROBE_ORIGIN to your controlled HTTPS origin")
+        origin = origin_url(args.origin)
         raw = os.environ.pop("PUBLIC_VLESS", "")
         if args.sources or not raw:
             path = args.sources or root / "sources.txt"

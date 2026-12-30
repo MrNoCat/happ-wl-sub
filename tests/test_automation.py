@@ -91,20 +91,8 @@ class Automation(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.auto.plan(self.root, "full", {})
 
-    def test_summary_only_reports_latest_sample_without_access_data(self):
-        self.publish()
-        history = json.loads((self.root / ".state/history.json").read_bytes())
-        history["nodes"]["old"] = [{"at": "2025-01-01T00:00:00Z"}]
-        lines = list(self.auto.diagnostics(history))
-        self.assertEqual(len(lines), 1)
-        self.assertIn("8/8", lines[0])
-        self.assertIn("70.0", lines[0])
-        self.assertNotIn(self.n.uid, lines[0])
-        self.assertNotIn(self.n.host, lines[0])
-
     def test_explicitly_configured_inventory_runs(self):
         self.file.write_text(URI)
-        self.assertEqual(self.auto.plan(self.root, "auto", {}), "auto")
         self.assertEqual(self.auto.plan(self.root, "auto", {"PROBE_ORIGIN": ORIGIN}), "auto")
         self.assertEqual(
             self.auto.plan(

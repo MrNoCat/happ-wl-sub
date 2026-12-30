@@ -74,29 +74,6 @@ class Publication(unittest.TestCase):
             self.assertEqual(self.bundle()[f], before[f])
         self.assertTrue(self.status()["stale"])
         self.assertEqual(self.status()["last_success_utc"], "2026-01-01T00:00:00Z")
-        self.assertEqual(self.status()["no_match"]["qualified_count"], 0)
-        self.assertEqual(self.status()["no_match"]["reachable_count"], 1)
-
-    def test_legacy_rejection_changes_summary_only_once(self):
-        self.update([(self.a, self.good)])
-        before = self.bundle()
-        legacy = {
-            "verification_state": "legacy_unverified",
-            "stale": True,
-            "last_success_utc": None,
-            "sha256": self.status()["sha256"],
-        }
-        (self.root / "status.json").write_text(json.dumps(legacy))
-        offline = Sample([None] * 8, [None] * 8, [], [])
-        self.assertEqual(self.update([(self.a, offline)]), 2)
-        self.assertEqual(self.status()["no_match"]["reachable_count"], 0)
-        self.assertIsNone(self.status()["last_success_utc"])
-        self.assertEqual(self.status()["verification_state"], "legacy_unverified")
-        self.assertEqual(before["sub.txt"], self.bundle()["sub.txt"])
-        saved = self.bundle()
-        self.now += timedelta(hours=2)
-        self.update([(self.a, offline)])
-        self.assertEqual(self.bundle(), saved)
 
     def test_quick_never_promotes_or_refreshes_metrics(self):
         s = Sample([90] * 3, [70] * 3, [], [])

@@ -8,11 +8,10 @@ import secrets
 import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from . import xray
-from .profiles import LIBRESPEED
 from .quality import Sample, health, reachable
 
 logger = logging.getLogger(__name__)
@@ -99,86 +98,10 @@ class Probe:
             return size * 8 / elapsed / 1e6
 
 
-class LibreSpeedProbe(Probe):
-    """Public LibreSpeed PHP backend. No private credentials or telemetry."""
-
-    def check_service(self):
-        """A shared backend outage must not poison the connection history of all nodes."""
-        for attempt in range(2):
-            try:
-                with closing(
-                    http.client.HTTPSConnection(
-                        self.target.hostname, timeout=self.timeout, context=self.ctx
-                    )
-                ) as conn:
-                    self.request(conn, "GET", "")
-                return
-            except NETWORK_ERRORS as exc:
-                if attempt:
-                    raise RuntimeError(
-                        "LibreSpeed unavailable. Discarding inconclusive series."
-                    ) from exc
-                time.sleep(1)
-
-    def request(self, conn, method, path, expected_size=0, body=None):
-        download = bool(expected_size)
-        route = f"garbage.php?ckSize={expected_size // 2**20}&" if download else "empty.php?"
-        route = "/backend/" + route + "r=" + secrets.token_hex(12)
-        headers = {"Accept-Encoding": "identity", "Cache-Control": "no-cache"}
-        if body is not None:
-            headers["Content-Type"] = "application/octet-stream"
-        start = time.perf_counter()
-        conn.request("POST" if body is not None else "GET", route, body=body, headers=headers)
-        with conn.getresponse() as response:
-            if (
-                response.status != 200
-                or not conn.sock
-                or "no-store" not in response.getheader("Cache-Control", "").lower()
-                or response.getheader("Content-Encoding", "identity") != "identity"
-                or (download and response.headers.get_content_type() != "application/octet-stream")
-            ):
-                raise BadResponse()
-            if not response.chunked and response.length != expected_size:
-                raise BadResponse()
-            data = bytearray()
-            while len(data) <= expected_size:
-                remaining = self.timeout - (time.perf_counter() - start)
-                if remaining <= 0:
-                    raise TimeoutError()
-                conn.sock.settimeout(remaining)
-                chunk = response.read1(min(65536, expected_size + 1 - len(data)))
-                if not chunk:
-                    break
-                data.extend(chunk)
-            elapsed = time.perf_counter() - start
-            if len(data) != expected_size or (download and len(set(data[:4096])) < 128):
-                raise BadResponse()
-            if not 0 < elapsed <= self.timeout:
-                raise TimeoutError()
-            conn.sock.settimeout(self.timeout)
-            return elapsed, data
-
-    def speed(self, port, size, upload):
-        if not upload and size % 2**20:
-            raise ValueError("LibreSpeed download_bytes must be a whole number of MiB")
-        body = os.urandom(size) if upload else None
-        with self.tunnel(port) as conn:
-            self.request(conn, "GET", "")
-            elapsed, _ = self.request(
-                conn, "POST" if upload else "GET", "", 0 if upload else size, body
-            )
-            return size * 8 / elapsed / 1e6
-
-
-def make_probe(origin, timeout, context=None):
-    cls = LibreSpeedProbe if origin == LIBRESPEED else Probe
-    return cls(origin, timeout, context or ssl.create_default_context())
-
-
 def measure(nodes, exe, p, origin, quick=False, context=None):
     if not quick:
         p.check_budget(len(nodes))
-    probe = make_probe(origin, p.timeout, context)
+    probe = Probe(origin, p.timeout, context or ssl.create_default_context())
     ports = {}
     cfg = {"log": {"loglevel": "none"}, "inbounds": [], "outbounds": [], "routing": {"rules": []}}
     for i, (key, node) in enumerate(nodes.items()):
@@ -200,7 +123,7 @@ def measure(nodes, exe, p, origin, quick=False, context=None):
             try:
                 cold, warm = probe.ping(ports[key])
             except NETWORK_ERRORS as exc:
-                logger.info("%s HTTPS attempt %d failed (%s)", key, attempt + 1, type(exc).__name__)
+                logger.info("%s HEAD %d failed (%s)", key, attempt + 1, type(exc).__name__)
                 cold = warm = None
                 time.sleep(0.15)
             s.cold.append(cold)
@@ -210,10 +133,6 @@ def measure(nodes, exe, p, origin, quick=False, context=None):
     with xray.running(exe, cfg, next(iter(ports.values()))):
         with ThreadPoolExecutor(max_workers=p.workers) as pool:
             result = dict(zip(nodes, pool.map(ping, nodes)))
-        if isinstance(probe, LibreSpeedProbe) and not any(
-            health(s)["successes"] for s in result.values()
-        ):
-            probe.check_service()
         for key, s in result.items():
             r = health(s)
             logger.info("%s HTTPS %d/%d", key, r["successes"], r["attempts"])

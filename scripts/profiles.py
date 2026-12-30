@@ -15,8 +15,6 @@ from uuid import UUID
 logger = logging.getLogger(__name__)
 
 AUTO = "Auto — Самый быстрый ⚡"
-LIBRESPEED = "https://amsspeed.sharktech.net"
-INTERVAL = b"#profile-update-interval: 2\n"
 FORMATS = ("sub.txt", "sub_base64.txt", "sub_auto.json", "sub_auto_x26.json")
 
 
@@ -169,7 +167,7 @@ def parse(line):
         if "alpn" in q:
             check(set(q["alpn"].split(",")) <= {"h2", "http/1.1"})
     if "fp" in q:
-        check(q["fp"] in ("chrome", "firefox", "safari", "ios", "android", "edge", "qq"))
+        check(q["fp"] in ("chrome", "firefox", "safari", "ios", "android", "edge"))
     if q["type"] == "tcp":
         allowed.add("flow")
         check(q.get("flow", "") in ("", "xtls-rprx-vision", "xtls-rprx-vision-udp443"))
@@ -235,9 +233,7 @@ def config(nodes, name, flat, probe=None):
         cfg["burstObservatory"] = {
             "subjectSelector": ["proxy-"],
             "pingConfig": {
-                "destination": "https://www.gstatic.com/generate_204"
-                if probe == LIBRESPEED
-                else probe + "/health",
+                "destination": probe + "/health",
                 "connectivity": "",
                 "interval": "15s",
                 "sampling": 3,
@@ -271,7 +267,7 @@ def render(nodes, probe):
     text = "".join(
         n.uri + "#" + quote(label, safe="") + "\n" for n, label in zip(nodes, labels)
     ).encode()
-    files = {"sub.txt": INTERVAL + text, "sub_base64.txt": base64.b64encode(text) + b"\n"}
+    files = {"sub.txt": text, "sub_base64.txt": base64.b64encode(text) + b"\n"}
     for flat, key in enumerate(FORMATS[2:]):
         items = [config(nodes, AUTO, flat, probe)]
         items.extend(config([n], label, flat) for n, label in zip(nodes, labels))
@@ -283,6 +279,6 @@ def validate(files, probe):
     # Rebuild from the UTF-8 envelope, detecting omissions, injected fields, stale
     # Auto routes, duplicate endpoints and any disagreement between formats.
     check(set(files) == set(FORMATS))
-    nodes = [parse(line) for line in files["sub.txt"].removeprefix(INTERVAL).decode().splitlines()]
+    nodes = [parse(line) for line in files["sub.txt"].decode().splitlines()]
     check(files == render(nodes, origin_url(probe)))
     return nodes
