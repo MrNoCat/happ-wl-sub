@@ -1252,8 +1252,8 @@ def fill_from_ru_checked_reality(
         result.append(n)
         used_countries.add(iso)
 
-    # Keep true RU-whitelist relays first (so Auto / proxy-1 is always a true WL relay), then fastest Tier-2 nodes
-    result.sort(key=lambda x: (0 if x.get("is_wl", True) else 1, x["https_head_med"], x["https_head_min"]))
+    # Sort purely by fastest HTTPS HEAD so Auto (proxy-1 / line 1 of sub.txt) is always the fastest server
+    result.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
     return result
 
 
