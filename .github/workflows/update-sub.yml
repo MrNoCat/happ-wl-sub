@@ -1,16 +1,11 @@
 name: Update Fast Happ Whitelist Subscription
 
 on:
-  schedule:
-    # Автообновление каждые 2 часа
-    - cron: "0 */2 * * *"
-  push:
-    branches:
-      - main
-    paths:
-      - "scripts/build_sub.py"
-      - "sources.txt"
-      - ".github/workflows/update-sub.yml"
+  # ВАЖНО: Автоматический cron на ubuntu-latest (США) отключён, т.к. серверы,
+  # проходящие проверку из США (Azure), в 90%+ случаев блокируются ТСПУ в РФ (n/a в Happ).
+  # Чтобы вернуть 24/7 автообновление, подключите self-hosted runner в РФ и раскомментируйте schedule:
+  # schedule:
+  #   - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       max_ms:

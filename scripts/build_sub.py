@@ -1264,6 +1264,7 @@ def fill_from_ru_checked_reality(
     required_countries: list[str],
     excluded_countries: set[str],
     bind_interface: str | None = None,
+    seed_uris: list[str] | None = None,
 ) -> list[dict]:
     """
     Supplement pure RU WL relays using Russia-proven anti-TSPU sources (AetrisVPN-black-list +
@@ -1283,6 +1284,13 @@ def fill_from_ru_checked_reality(
     )
     nodes: list[dict] = []
     seen_u: set[str] = set()
+    # Re-test previously live servers from existing sub.txt so healthy nodes never flicker out on transient jitter
+    for s_uri in (seed_uris or []):
+        parsed = parse_vless(s_uri, flat_vless=flat_vless, require_wl_tag=False)
+        if parsed and parsed["base_uri"] not in seen_u:
+            seen_u.add(parsed["base_uri"])
+            parsed["source"] = "previous-live"
+            nodes.append(parsed)
     for src_label, src_url, cap in TIER2_REALITY_SOURCES:
         try:
             text = fetch_text(src_url, timeout=15)
@@ -1313,7 +1321,7 @@ def fill_from_ru_checked_reality(
                 xray_exe,
                 nodes[i : i + 60],
                 base_port=24500 + (bi % 5) * 100,
-                timeout=3.2,
+                timeout=4.2,
                 bind_interface=bind_interface,
             )
         )
@@ -1591,6 +1599,14 @@ def _run_build(args, xray_exe: str, flat_vless: bool):
         if selected:
             used_fallback = True
 
+    prev_uris: list[str] = []
+    if os.path.isfile(args.output):
+        try:
+            with open(args.output, "r", encoding="utf-8", errors="ignore") as pf:
+                prev_uris = [l.strip() for l in pf if l.strip().startswith("vless://")]
+        except Exception:
+            pass
+
     # Fill remaining unique-country slots (up to `limit`) + guarantee mandatory USA from Russia-proven Tier-2 sources
     selected = fill_from_ru_checked_reality(
         xray_exe,
@@ -1601,6 +1617,7 @@ def _run_build(args, xray_exe: str, flat_vless: bool):
         required_countries=REQUIRED_COUNTRIES,
         excluded_countries=EXCLUDED_COUNTRIES,
         bind_interface=args.interface,
+        seed_uris=prev_uris,
     )
 
     mode_str = f"fallback <= {args.fallback_max_ms:.0f}ms" if used_fallback else f"strict <= {args.max_ms:.0f}ms"
