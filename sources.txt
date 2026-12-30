@@ -1,9 +1,7 @@
-# Только чистые публичные списки VLESS с обходом «белых списков» РФ (антизаглушки)
-# Строки, начинающиеся с #, игнорируются; недоступные URL пропускаются автоматически
+# Строго проверенные списки VLESS с обходом «белых списков» РФ (антизаглушки)
+# Без Cloudflare Workers и не-WL узлов
 https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-CIDR-RU-all.txt
 https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt
-https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
-https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/ru-whitelist.txt

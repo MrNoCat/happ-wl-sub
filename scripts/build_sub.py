@@ -568,6 +568,48 @@ def parse_vless(line: str, flat_vless: bool = True) -> dict | None:
         return None
 
 
+def proxy_head_https_keepalive(proxy_port: int, target_host: str = GSTATIC_HOST, target_path: str = GSTATIC_PATH, timeout: float = 3.5, samples: int = 3):
+    """
+    Open one real HTTPS tunnel via Xray proxy, verify warmup HEAD 204 (cold_ms),
+    then measure `samples` keep-alive HTTPS HEAD requests over the established tunnel (1 RTT each).
+    This works accurately even from distant GitHub Actions US runners where cold 3-RTT handshake
+    adds ~300ms of transatlantic overhead to Russian whitelist relays.
+    """
+    conn = None
+    try:
+        ctx = ssl.create_default_context()
+        t_cold = time.perf_counter()
+        conn = http.client.HTTPSConnection("127.0.0.1", proxy_port, timeout=timeout, context=ctx)
+        conn.set_tunnel(target_host, 443)
+        conn.request("HEAD", target_path, headers={"Host": target_host, "Connection": "keep-alive", "User-Agent": "Happ/2.0"})
+        resp = conn.getresponse()
+        resp.read()
+        cold_ms = round((time.perf_counter() - t_cold) * 1000.0, 1)
+        if resp.status not in (200, 204):
+            return None, []
+
+        times = []
+        for i in range(samples):
+            t0 = time.perf_counter()
+            conn_hdr = "close" if i == samples - 1 else "keep-alive"
+            conn.request("HEAD", target_path, headers={"Host": target_host, "Connection": conn_hdr, "User-Agent": "Happ/2.0"})
+            r = conn.getresponse()
+            r.read()
+            dt = round((time.perf_counter() - t0) * 1000.0, 1)
+            if r.status not in (200, 204):
+                break
+            times.append(dt)
+        return cold_ms, times
+    except Exception:
+        return None, []
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def proxy_head_https(proxy_port: int, target_host: str = GSTATIC_HOST, target_path: str = GSTATIC_PATH, timeout: float = 3.0):
     t0 = time.perf_counter()
     conn = None
@@ -735,31 +777,46 @@ def benchmark_sequential(xray_exe: str, nodes: list[dict], base_port: int = 2500
         if not started:
             return []
 
-        probe_timeout = max(max_probe_ms / 1000.0, 1.5)
+        probe_timeout = max(max_probe_ms / 1000.0, 2.5)
+        use_keepalive = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
         verified = []
         for idx, node in enumerate(nodes):
             p = base_port + idx
-            https_times = []
-            # Trial 1: fail fast if dead or way over latency cap
-            dt1, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
-            if dt1 is None:
-                continue
-            https_times.append(dt1)
-            # Trials 2 and 3
-            for _ in range(2):
-                dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
-                if dt is not None:
-                    https_times.append(dt)
-            if len(https_times) < 2:
-                continue
+            if use_keepalive:
+                # On US/EU GitHub Actions runners, measure 1-RTT keep-alive HTTPS HEAD after cold warmup
+                # so Russian whitelist relays aren't penalized by 3x transatlantic handshake overhead.
+                cold_ms, ka_times = proxy_head_https_keepalive(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout, samples=3)
+                if cold_ms is None or len(ka_times) < 2:
+                    continue
+                ka_times.sort()
+                med = ka_times[1] if len(ka_times) == 3 else round((ka_times[0] + ka_times[1]) / 2.0, 1)
+                min_ms = ka_times[0]
+                ok_str = f"{len(ka_times)}/3 (ka, cold={cold_ms}ms)"
+            else:
+                # Local run (e.g. from Russia): measure full cold HTTPS HEAD directly
+                https_times = []
+                dt1, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
+                if dt1 is None:
+                    continue
+                https_times.append(dt1)
+                for _ in range(2):
+                    dt, _ = proxy_head_https(p, GSTATIC_HOST, GSTATIC_PATH, timeout=probe_timeout)
+                    if dt is not None:
+                        https_times.append(dt)
+                if len(https_times) < 2:
+                    continue
+                https_times.sort()
+                med = https_times[1] if len(https_times) == 3 else round((https_times[0] + https_times[1]) / 2.0, 1)
+                min_ms = https_times[0]
+                cold_ms = med
+                ok_str = f"{len(https_times)}/3"
 
-            https_times.sort()
-            med = https_times[1] if len(https_times) == 3 else round((https_times[0] + https_times[1]) / 2.0, 1)
             item = {k: v for k, v in node.items() if k != "outbound"}
             item["https_head_med"] = med
-            item["https_head_min"] = https_times[0]
+            item["https_head_min"] = min_ms
+            item["https_cold_ms"] = cold_ms
             item["http_head_min"] = None
-            item["https_ok"] = f"{len(https_times)}/3"
+            item["https_ok"] = ok_str
             verified.append(item)
 
         verified.sort(key=lambda x: (x["https_head_med"], x["https_head_min"]))
