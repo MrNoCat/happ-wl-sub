@@ -1,12 +1,12 @@
 {
-  "updated_at_utc": "2026-12-30T06:23:25Z",
+  "updated_at_utc": "2026-12-30T06:26:35Z",
   "max_https_head_ms": 400.0,
   "used_fallback": false,
   "limit": 8,
   "total_parsed": 41,
-  "stage1_working": 8,
-  "stage2_verified": 5,
-  "selected_count": 3,
+  "stage1_working": 14,
+  "stage2_verified": 6,
+  "selected_count": 8,
   "auto_server_name": "🇪🇺 Auto - Самый быстрый ⚡",
   "sources": {
     "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt": 5,
@@ -18,14 +18,14 @@
   },
   "selected": [
     {
-      "name": "🇬🇧 United Kingdom — #16",
+      "name": "🇬🇧 United Kingdom — #17",
       "host": "82.202.176.140",
       "port": 443,
       "security": "reality",
       "type": "raw",
       "sni": "api-01.cloudcdn.pw",
-      "https_head_med_ms": 250.5,
-      "https_head_min_ms": 249.9,
+      "https_head_med_ms": 227.8,
+      "https_head_min_ms": 227.8,
       "http_head_min_ms": null,
       "source": "wl/main/vless_universal.txt"
     },
@@ -36,10 +36,34 @@
       "security": "reality",
       "type": "grpc",
       "sni": "api-07.maxcdn.lc",
-      "https_head_med_ms": 254.2,
-      "https_head_min_ms": 253.7,
+      "https_head_med_ms": 229.7,
+      "https_head_min_ms": 228.9,
       "http_head_min_ms": null,
       "source": "main/githubmirror/30.txt"
+    },
+    {
+      "name": "🇳🇱 The Netherlands — #44",
+      "host": "185.86.145.82",
+      "port": 4252,
+      "security": "reality",
+      "type": "raw",
+      "sni": "s3.yandexcloud.net",
+      "https_head_med_ms": 236.2,
+      "https_head_min_ms": 231.7,
+      "http_head_min_ms": null,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
+      "name": "🇩🇪 Germany, Frankfurt am Main | 🌐 | [BL]",
+      "host": "195.252.179.56",
+      "port": 443,
+      "security": "reality",
+      "type": "tcp",
+      "sni": "key-master-saver.com",
+      "https_head_med_ms": 142.0,
+      "https_head_min_ms": 142.0,
+      "http_head_min_ms": null,
+      "source": "igareck/BLACK_VLESS_RUS.txt"
     },
     {
       "name": "🇺🇸 United States, Greenwood Village | [BL]",
@@ -48,10 +72,46 @@
       "security": "reality",
       "type": "tcp",
       "sni": "723670t.de25.rushfield.top",
-      "https_head_med_ms": 181.4,
-      "https_head_min_ms": 181.3,
+      "https_head_med_ms": 142.1,
+      "https_head_min_ms": 142.1,
       "http_head_min_ms": null,
-      "source": "igareck/BLACK_VLESS_RUS.txt (USA fallback)"
+      "source": "igareck/BLACK_VLESS_RUS.txt"
+    },
+    {
+      "name": "🇸🇪 Sweden, Stockholm | [BL]",
+      "host": "144.31.179.104",
+      "port": 443,
+      "security": "reality",
+      "type": "tcp",
+      "sni": "api.orechkin.store",
+      "https_head_med_ms": 148.0,
+      "https_head_min_ms": 147.7,
+      "http_head_min_ms": null,
+      "source": "igareck/BLACK_VLESS_RUS.txt"
+    },
+    {
+      "name": "🇵🇱 Poland, Warsaw | [BL]",
+      "host": "pl-edge.global-media-cache.com",
+      "port": 8443,
+      "security": "reality",
+      "type": "tcp",
+      "sni": "de-edge.global-media-cache.com",
+      "https_head_med_ms": 155.2,
+      "https_head_min_ms": 154.8,
+      "http_head_min_ms": null,
+      "source": "igareck/BLACK_VLESS_RUS.txt"
+    },
+    {
+      "name": "🇨🇭 Switzerland, Zurich | [BL]",
+      "host": "7251e9x.ch5.tidalnest.shop",
+      "port": 443,
+      "security": "reality",
+      "type": "xhttp",
+      "sni": "7251e9x.ch5.tidalnest.shop",
+      "https_head_med_ms": 171.2,
+      "https_head_min_ms": 171.0,
+      "http_head_min_ms": null,
+      "source": "igareck/BLACK_VLESS_RUS.txt"
     }
   ]
 }
