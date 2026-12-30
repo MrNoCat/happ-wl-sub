@@ -48,6 +48,11 @@ PREFERRED_COUNTRIES: list[str] = []
 REQUIRED_COUNTRIES: list[str] = ["US"]
 EXCLUDED_COUNTRIES = {"RU"}
 USA_FALLBACK_SOURCE = "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt"
+TIER2_REALITY_SOURCES = [
+    ("igareck/BLACK_VLESS_RUS.txt", "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt", 200),
+    ("rjsxrd/bypass-1.txt", "https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-1.txt", 180),
+    ("happ-tmn/reality.txt", "https://raw.githubusercontent.com/happ-tmn/happ-tmn-subscriptions/main/sub/reality.txt", 180),
+]
 MAX_SOURCE_BYTES = 5 * 1024 * 1024
 GSTATIC_HOST = "www.gstatic.com"
 GSTATIC_PATH = "/generate_204"
@@ -1158,55 +1163,97 @@ def fill_from_ru_checked_reality(
         return existing_selected
 
     print(
-        f"Filling up to {limit} unique countries (need_required={need_required}) from Russia-checked BLACK_VLESS_RUS Reality...",
+        f"Filling up to {limit} unique countries (need_required={need_required}) from Tier-2 Reality sources...",
         flush=True,
     )
-    try:
-        text = fetch_text(USA_FALLBACK_SOURCE, timeout=15)
-    except Exception as e:
-        print(f"BLACK_VLESS_RUS fetch failed: {e}", flush=True)
-        return existing_selected
-
     nodes: list[dict] = []
     seen_u: set[str] = set()
-    for line in text.splitlines():
-        parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=False)
-        if not parsed or parsed["security"] != "reality" or parsed["base_uri"] in seen_u:
-            continue
-        seen_u.add(parsed["base_uri"])
-        parsed["source"] = "igareck/BLACK_VLESS_RUS.txt"
-        nodes.append(parsed)
+    for src_label, src_url, cap in TIER2_REALITY_SOURCES:
+        try:
+            text = fetch_text(src_url, timeout=15)
+            added_src = 0
+            for line in text.splitlines():
+                if added_src >= cap:
+                    break
+                parsed = parse_vless(line, flat_vless=flat_vless, require_wl_tag=False)
+                if not parsed or parsed["security"] != "reality" or parsed["base_uri"] in seen_u:
+                    continue
+                seen_u.add(parsed["base_uri"])
+                parsed["source"] = src_label
+                nodes.append(parsed)
+                added_src += 1
+            print(f"  [TIER2] {src_label}: +{added_src} Reality", flush=True)
+        except Exception as e:
+            print(f"  [TIER2] {src_label}: ERROR ({e})", flush=True)
 
     if not nodes:
         return existing_selected
 
     working: list[dict] = []
     for bi, i in enumerate(range(0, len(nodes), 60)):
-        working.extend(run_xray_screen_batch(xray_exe, nodes[i : i + 60], base_port=24700 + (bi % 3) * 100, timeout=3.2))
+        working.extend(run_xray_screen_batch(xray_exe, nodes[i : i + 60], base_port=24500 + (bi % 5) * 100, timeout=3.2))
     working.sort(key=lambda x: x["screen_https_ms"])
 
-    # Pick up to 2 fastest candidates per non-RU country (required countries first), cap 30
+    # Pre-resolve IPv4 + batch GeoIP for Stage-1 Tier-2 winners (fast single batch HTTP call, no serial DNS hang)
+    w_resolved: list[dict] = []
+    w_ips: list[str] = []
+    seen_w_hp: set[tuple[str, int]] = set()
+    for w in working[:120]:
+        hp = (w["host"], w["port"])
+        if hp in seen_w_hp:
+            continue
+        ipv4 = resolve_ipv4(w["host"])
+        if not ipv4:
+            continue
+        seen_w_hp.add(hp)
+        w["resolved_ipv4"] = ipv4
+        w_ips.append(ipv4)
+        w_resolved.append(w)
+
+    geo_map = batch_lookup_entry_ip_info(w_ips)
+
+    # Pick up to 2 fastest candidates per non-RU country (required countries first), cap 36
     cands: list[dict] = []
-    shp: set[tuple[str, int]] = set()
     cc_counts: dict[str, int] = {}
     req_set = set(need_required)
+    for w in w_resolved:
+        # Prefer flag/keyword in name first; fall back to batch GeoIP country code
+        flags = re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", w["name"] or "")
+        iso = ""
+        if flags:
+            isos = [flag_to_iso(fl) for fl in flags]
+            non_ru = [c for c in isos if c != "RU"]
+            iso = non_ru[0] if non_ru else isos[0]
+        if not iso and w["name"]:
+            low = w["name"].lower()
+            for kw, code in COUNTRY_NAME_KEYWORDS:
+                if kw in low:
+                    iso = code
+                    break
+        if not iso:
+            geo_cc, _ = geo_map.get(w["resolved_ipv4"], ("", ""))
+            iso = geo_cc
+        if iso and iso in COUNTRY_NAMES:
+            w["country_iso"] = iso
+            w["display_label"] = f"{iso_to_flag(iso)} {COUNTRY_NAMES[iso]}"
+        elif iso and len(iso) == 2:
+            w["country_iso"] = iso
+            w["display_label"] = f"{iso_to_flag(iso)} {iso}"
+        else:
+            w["country_iso"] = "EU"
+            w["display_label"] = "🇪🇺 Europe"
+
     for req_only in (True, False):
-        for w in working:
-            if len(cands) >= 30:
+        for w in w_resolved:
+            if len(cands) >= 36:
                 break
-            hp = (w["host"], w["port"])
-            if hp in shp:
-                continue
-            iso, lbl = resolve_country(w["name"], w["host"])
+            iso = w.get("country_iso", "")
             if iso in excluded_countries or iso in used_countries:
                 continue
             if req_only and iso not in req_set:
                 continue
             if cc_counts.get(iso, 0) >= 2:
                 continue
-            w["country_iso"] = iso
-            w["display_label"] = lbl
-            shp.add(hp)
             cc_counts[iso] = cc_counts.get(iso, 0) + 1
             cands.append(w)
 
@@ -1220,10 +1267,6 @@ def fill_from_ru_checked_reality(
     for req_iso in need_required:
         for n in fast_pool:
             if n.get("country_iso") == req_iso and req_iso not in added_cc:
-                ipv4 = resolve_ipv4(n["host"])
-                if not ipv4:
-                    continue
-                n["resolved_ipv4"] = ipv4
                 n["is_wl"] = False
                 added.append(n)
                 added_cc.add(req_iso)
@@ -1244,10 +1287,6 @@ def fill_from_ru_checked_reality(
         iso = n.get("country_iso", "")
         if iso in used_countries or iso in excluded_countries:
             continue
-        ipv4 = resolve_ipv4(n["host"])
-        if not ipv4:
-            continue
-        n["resolved_ipv4"] = ipv4
         n["is_wl"] = False
         result.append(n)
         used_countries.add(iso)
