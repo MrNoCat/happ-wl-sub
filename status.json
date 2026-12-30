@@ -1,0 +1,56 @@
+{
+  "updated_at_utc": "2026-12-30T02:59:46Z",
+  "max_https_head_ms": 200.0,
+  "used_fallback": false,
+  "limit": 5,
+  "total_parsed": 956,
+  "stage1_working": 37,
+  "stage2_verified": 11,
+  "selected_count": 3,
+  "sources": {
+    "wl/main/vless_universal.txt": 48,
+    "vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt": 107,
+    "vpn-configs-for-russia/main/WHITE-CIDR-RU-checked.txt": 7,
+    "vpn-configs-for-russia/main/WHITE-SNI-RU-all.txt": 6,
+    "githubmirror/bypass/bypass-1.txt": 258,
+    "V.O.I.D-VPN_Bypass/main/url_work.txt": 530
+  },
+  "selected": [
+    {
+      "name": "🇫🇷 France — #14",
+      "host": "82.202.180.131",
+      "port": 443,
+      "security": "reality",
+      "type": "grpc",
+      "sni": "api-08.maxcdn.cx",
+      "https_head_med_ms": 185.0,
+      "https_head_min_ms": 172.6,
+      "http_head_min_ms": 85.5,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
+      "name": "🇫🇷 France — #13",
+      "host": "82.202.177.156",
+      "port": 443,
+      "security": "reality",
+      "type": "grpc",
+      "sni": "api-02.cloudcdn.pw",
+      "https_head_med_ms": 191.8,
+      "https_head_min_ms": 179.9,
+      "http_head_min_ms": 89.5,
+      "source": "wl/main/vless_universal.txt"
+    },
+    {
+      "name": "🇫🇷 France — #12",
+      "host": "82.202.177.155",
+      "port": 443,
+      "security": "reality",
+      "type": "grpc",
+      "sni": "api-01.maxcdn.lc",
+      "https_head_med_ms": 199.3,
+      "https_head_min_ms": 187.6,
+      "http_head_min_ms": 105.6,
+      "source": "wl/main/vless_universal.txt"
+    }
+  ]
+}
