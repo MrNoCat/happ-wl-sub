@@ -263,16 +263,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {
@@ -452,16 +444,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {
@@ -619,16 +603,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {
@@ -786,16 +762,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {
@@ -953,16 +921,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {
@@ -1118,16 +1078,8 @@
           "fragment": {
             "packets": "1-3",
             "length": "50-100",
-            "interval": "1-5",
-            "maxSplit": "6"
-          },
-          "noises": [
-            {
-              "type": "rand",
-              "packet": "50-150",
-              "delay": "10-30"
-            }
-          ]
+            "interval": "1-5"
+          }
         }
       },
       {

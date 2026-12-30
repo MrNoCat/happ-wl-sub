@@ -386,8 +386,7 @@ BLOCKED_NON_WL_SUFFIXES = (
 BLOCKED_NON_WL_EXACT = {"cloudflare.com", "www.cloudflare.com", "fuck.rkn"}
 # Entry ASNs empirically observed as TSPU-dropped / non-whitelisted on RU mobile networks
 BLOCKED_ENTRY_ASNS = {"AS216246", "AS29182"}
-ANTI_TSPU_FRAGMENT_PARAM = "50-100,1-5,1-3,6"
-ANTI_TSPU_NOISES_PARAM = "rand,50-150,10-30,ip"
+ANTI_TSPU_FRAGMENT_PARAM = "50-100,1-5,1-3"
 
 
 def is_valid_public_host(host: str) -> bool:
@@ -437,7 +436,7 @@ def resolve_ipv4(host: str) -> str | None:
 
 
 def rewrite_vless_host_and_antitspu(base_uri: str, ipv4: str) -> str:
-    """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and attach anti-TSPU fragment/noise params."""
+    """Replace domain host with pre-resolved IPv4 (preserving SNI/Host) and attach clean anti-TSPU fragment param."""
     u = urllib.parse.urlsplit(base_uri)
     userinfo = u.username or ""
     if u.password:
@@ -446,10 +445,9 @@ def rewrite_vless_host_and_antitspu(base_uri: str, ipv4: str) -> str:
     netloc = f"{userinfo}@{ipv4}:{port}" if userinfo else f"{ipv4}:{port}"
 
     qs_pairs = urllib.parse.parse_qsl(u.query, keep_blank_values=True)
-    # Remove any old fragment/noises params and replace with verified low-latency anti-TSPU params
+    # Remove any old fragment/noises params; keep only clean 3-part fragment compatible with Happ iOS 6.5+
     filtered = [(k, v) for k, v in qs_pairs if k.lower() not in ("fragment", "noises")]
     filtered.append(("fragment", ANTI_TSPU_FRAGMENT_PARAM))
-    filtered.append(("noises", ANTI_TSPU_NOISES_PARAM))
     new_query = urllib.parse.urlencode(filtered, safe=",-/:")
     return urllib.parse.urlunsplit((u.scheme, netloc, u.path, new_query, ""))
 
@@ -1000,7 +998,7 @@ def build_happ_json_dns() -> dict:
 
 
 def build_anti_tspu_fragment_outbound() -> dict:
-    """Empirically verified low-latency anti-TSPU fragment + noise dialer outbound."""
+    """Empirically verified low-latency anti-TSPU fragment dialer outbound (safe on Happ iOS 6.5+ / Xray 26)."""
     return {
         "tag": "fragment",
         "protocol": "freedom",
@@ -1009,15 +1007,7 @@ def build_anti_tspu_fragment_outbound() -> dict:
                 "packets": "1-3",
                 "length": "50-100",
                 "interval": "1-5",
-                "maxSplit": "6",
             },
-            "noises": [
-                {
-                    "type": "rand",
-                    "packet": "50-150",
-                    "delay": "10-30",
-                }
-            ],
         },
     }
 
@@ -1377,7 +1367,7 @@ def main():
         f.write("\n")
 
     # 3 & 4. Universal plain-text Happ subscription (sub.txt + sub_base64.txt)
-    # Includes official Happ anti-TSPU fragmentation, noises, keep-alive proxy-head ping, and pre-resolved IPv4 hosts
+    # Explicitly disables noises (fixes Happ iOS 6.5.0 'mask with type noise' error) while keeping clean fragmentation
     header_lines = [
         f"#profile-title: {PROFILE_TITLE}",
         "#profile-update-interval: 2",
@@ -1389,10 +1379,7 @@ def main():
         "#fragmentation-packets: 1-3",
         "#fragmentation-length: 50-100",
         "#fragmentation-interval: 1-5",
-        "#fragmentation-maxsplit: 6",
-        "#noises-enable: true",
-        "#noises-delay: 10-30",
-        "#noises-rand: 50-150",
+        "#noises-enable: false",
         "#subscription-autoconnect: 1",
         "#subscription-autoconnect-type: lowestdelay",
         "#subscription-userinfo: upload=0; download=0; total=0; expire=0",
