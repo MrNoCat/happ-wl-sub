@@ -11,4 +11,4 @@
 #subscription-autoconnect: 1
 #subscription-autoconnect-type: lowestdelay
 #subscription-userinfo: upload=0; download=0; total=0; expire=0
-vless://3021ba56-3ed4-40b4-93a1-d5f4cee3d119@18.239.83.168:443?encryption=none&security=tls&type=xhttp&sni=uk.marzex-special.sbs&fp=chrome&alpn=h3&path=/&host=uk.marzex-special.sbs&mode=packet-up#%F0%9F%87%AC%F0%9F%87%A7%20United%20Kingdom%20%7C%20VLESS
+vless://3021ba56-3ed4-40b4-93a1-d5f4cee3d119@18.239.83.73:443?encryption=none&security=tls&type=xhttp&sni=uk.marzex-special.sbs&fp=chrome&alpn=h3&path=/&host=uk.marzex-special.sbs&mode=packet-up#%F0%9F%87%AC%F0%9F%87%A7%20United%20Kingdom%20%7C%20VLESS

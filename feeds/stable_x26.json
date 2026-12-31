@@ -86,7 +86,7 @@
         "tag": "proxy-1",
         "protocol": "vless",
         "settings": {
-          "address": "18.239.83.168",
+          "address": "18.239.83.73",
           "port": 443,
           "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
           "encryption": "none"
@@ -117,7 +117,7 @@
         "tag": "proxy-2",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "173.232.201.9",
+          "address": "45.43.206.117",
           "port": 19999,
           "method": "aes-256-gcm",
           "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
@@ -275,7 +275,7 @@
         "tag": "proxy",
         "protocol": "vless",
         "settings": {
-          "address": "18.239.83.168",
+          "address": "18.239.83.73",
           "port": 443,
           "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
           "encryption": "none"
@@ -423,7 +423,7 @@
         "tag": "proxy",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "173.232.201.9",
+          "address": "45.43.206.117",
           "port": 19999,
           "method": "aes-256-gcm",
           "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="

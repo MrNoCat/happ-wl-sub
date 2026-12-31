@@ -88,7 +88,7 @@
         "settings": {
           "vnext": [
             {
-              "address": "18.239.83.168",
+              "address": "18.239.83.73",
               "port": 443,
               "users": [
                 {
@@ -127,7 +127,7 @@
         "settings": {
           "servers": [
             {
-              "address": "173.232.201.9",
+              "address": "45.43.206.117",
               "port": 19999,
               "method": "aes-256-gcm",
               "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
@@ -148,7 +148,7 @@
         "settings": {
           "servers": [
             {
-              "address": "45.43.206.117",
+              "address": "173.232.201.9",
               "port": 19999,
               "method": "aes-256-gcm",
               "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
@@ -169,7 +169,7 @@
         "settings": {
           "vnext": [
             {
-              "address": "18.239.83.146",
+              "address": "18.239.83.224",
               "port": 443,
               "users": [
                 {
@@ -196,6 +196,27 @@
             "host": "uk.marzex-special.sbs",
             "mode": "packet-up"
           },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60
+          }
+        }
+      },
+      {
+        "tag": "proxy-5",
+        "protocol": "shadowsocks",
+        "settings": {
+          "servers": [
+            {
+              "address": "45.43.206.135",
+              "port": 19999,
+              "method": "aes-256-gcm",
+              "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -349,7 +370,7 @@
         "settings": {
           "vnext": [
             {
-              "address": "18.239.83.168",
+              "address": "18.239.83.73",
               "port": 443,
               "users": [
                 {
@@ -505,7 +526,7 @@
         "settings": {
           "servers": [
             {
-              "address": "173.232.201.9",
+              "address": "45.43.206.117",
               "port": 19999,
               "method": "aes-256-gcm",
               "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="

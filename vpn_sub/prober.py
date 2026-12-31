@@ -604,7 +604,7 @@ class XrayProber:
                 return [], True
 
             working: list[tuple[ServerNode, float]] = []
-            with ThreadPoolExecutor(max_workers=min(len(nodes), 45)) as ex:
+            with ThreadPoolExecutor(max_workers=min(len(nodes), 64)) as ex:
                 fut_map = {
                     ex.submit(_quick_https_head_screen, base_port + idx, GSTATIC_HOST, GSTATIC_PATH, timeout): node
                     for idx, node in enumerate(nodes)
@@ -626,7 +626,7 @@ class XrayProber:
             chunk = nodes[idx : idx + sz]
             idx += sz
             t0 = time.perf_counter()
-            base_port = start_port + (batch_num % 10) * 60
+            base_port = start_port + (batch_num % 10) * 70
             res, had_bisect = self._run_screen_chunk(chunk, base_port=base_port, timeout=timeout)
             elapsed = time.perf_counter() - t0
             self.adaptive.record_batch(len(chunk), len(res), elapsed, timeout, had_bisect=had_bisect)

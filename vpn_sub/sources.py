@@ -273,12 +273,15 @@ class SourceFetcher:
                         source_stats[short] = -1
                         continue
                     lines = _decode_payload_lines(body)
-                    # Scan generously so ss:// lines at the top of a file NEVER starve VLESS/Hy2/Trojan anti-stub lines!
-                    # Keep accounting strictly reconciled: count every parsed valid entry, tracking cap skips separately.
-                    max_scan = max(self.cfg.per_source_cap * 12, 1500)
+                    # Scan generously so ss:// lines or repeated CDN/SNI clones NEVER starve
+                    # distinct countries & VLESS/Hysteria2/Trojan anti-stub servers!
+                    # Keep accounting strictly reconciled: raw_entries_processed == valid_parsed + rejected_configs.
+                    max_scan = max(self.cfg.per_source_cap * 10, 2500)
                     tls_bucket: list[ServerNode] = []
                     ss_bucket: list[ServerNode] = []
-                    ss_cap = max(15, int(self.cfg.per_source_cap * 0.35))
+                    ss_cap = max(20, int(self.cfg.per_source_cap * 0.25))
+                    sni_counts: dict[tuple[str, str, int], int] = {}
+                    dropped_valid = 0
                     scanned = 0
                     for line in lines:
                         if scanned >= max_scan:
@@ -296,14 +299,22 @@ class SourceFetcher:
                             if n.protocol_family == "shadowsocks":
                                 ss_bucket.append(n)
                             else:
+                                # Cap identical CDN/same-backend clones (same credential + SNI + port) inside one source
+                                # at 5 so 40 edge IPs of one backend never starve other countries, while NEVER capping
+                                # distinct REALITY servers that merely share a popular masquerade SNI (e.g. yandex.ru)!
+                                cred = str(n.params.get("uuid") or n.params.get("auth") or n.params.get("password") or "")
+                                bkey = (n.protocol_family, cred, (n.sni or "").lower(), int(n.port))
+                                if cred and n.sni and sni_counts.get(bkey, 0) >= 5:
+                                    dropped_valid += 1
+                                    continue
+                                if cred and n.sni:
+                                    sni_counts[bkey] = sni_counts.get(bkey, 0) + 1
                                 tls_bucket.append(n)
                     rem = max(0, self.cfg.per_source_cap - len(tls_bucket))
                     chosen = tls_bucket + ss_bucket[:rem]
-                    # If excess ss_bucket items were dropped by cap, subtract them from raw_entries_processed
-                    # so raw_entries_processed == valid_parsed + rejected_configs holds identically!
-                    dropped_ss = len(ss_bucket) - len(ss_bucket[:rem])
-                    if dropped_ss > 0:
-                        raw_entries_processed -= dropped_ss
+                    dropped_valid += len(ss_bucket) - len(ss_bucket[:rem])
+                    if dropped_valid > 0:
+                        raw_entries_processed -= dropped_valid
                     raw_nodes.extend(chosen)
                     source_stats[short] = len(chosen)
 

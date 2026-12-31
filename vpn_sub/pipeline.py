@@ -162,33 +162,35 @@ def run_cycle(
         if quarantined_skipped:
             _log(f"[FSM] Skipped {quarantined_skipped} quarantined servers still in cooldown.")
 
-        # 2. Adaptive Stage-1 parallel HTTPS HEAD screening (2.5s cap filters out >2.5s cold timeouts early)
+        # 2. Adaptive Stage-1 parallel HTTPS HEAD screening (2.2s cap filters out slow timeouts early)
         prober = XrayProber(xray_exe, cfg, flat_schema=flat_schema)
         _log(f"[STAGE1] Screening {len(active_candidates)} candidates (initial batch={prober.adaptive.current})...")
-        stage1_winners = prober.screen_candidates(active_candidates, timeout=2.5, start_port=24000)
+        stage1_winners = prober.screen_candidates(active_candidates, timeout=2.2, start_port=24000)
         _log(
             f"[STAGE1] Passed={len(stage1_winners)}/{len(active_candidates)} "
             f"(final batch={prober.adaptive.current}, adjustments={prober.adaptive.adjustments})"
         )
 
         # Merge previous-live + private seeds directly into Stage-2 sequential verification,
-        # capping duplicate CDN/shared-backend clones (same protocol+SNI+port) at 3 so one CDN
-        # never wastes minutes of Stage-2 speedtests or crowds out independent datacenters!
+        # capping duplicate CDN/same-backend clones (same protocol + credential + SNI + port) at 3
+        # so one CDN never wastes minutes of Stage-2 speedtests, while NEVER dropping distinct
+        # REALITY servers that merely share a common masquerade SNI!
         stage2_map: dict[str, ServerNode] = {}
         for sn in seed_nodes:
             stage2_map[sn.server_id] = sn
-        backend_counts: dict[tuple[str, str, int], int] = {}
+        backend_counts: dict[tuple[str, str, str, int], int] = {}
         for wn, _ in stage1_winners:
-            if len(stage2_map) >= 80:
+            if len(stage2_map) >= 120:
                 break
-            bkey = (wn.protocol_family, (wn.sni or wn.host).lower(), int(wn.port))
-            if wn.sni and backend_counts.get(bkey, 0) >= 3:
+            cred = str(wn.params.get("uuid") or wn.params.get("auth") or wn.params.get("password") or "")
+            bkey = (wn.protocol_family, cred, (wn.sni or wn.host).lower(), int(wn.port))
+            if cred and wn.sni and backend_counts.get(bkey, 0) >= 3:
                 continue
             if wn.server_id not in stage2_map:
                 stage2_map[wn.server_id] = wn
-                if wn.sni:
+                if cred and wn.sni:
                     backend_counts[bkey] = backend_counts.get(bkey, 0) + 1
-        stage2_nodes = list(stage2_map.values())[:80]
+        stage2_nodes = list(stage2_map.values())[:120]
 
         # Pre-resolve IPv4 & entry GeoIP/ASN for Stage-2 candidates
         resolved_ips: list[str] = []

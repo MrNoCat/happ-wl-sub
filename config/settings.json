@@ -13,7 +13,7 @@
   "feeds_dir": "feeds",
   "check_url": "https://www.gstatic.com/generate_204",
   "max_source_bytes": 5242880,
-  "per_source_cap": 150,
+  "per_source_cap": 300,
   "max_total_main_servers": 20,
   "country_slot_order": ["NL", "DE", "EE", "CH", "SE", "PL", "FI"],
   "enable_speedtest": true,
@@ -28,11 +28,11 @@
     "publish_sec": 7200
   },
   "concurrency": {
-    "initial_batch_size": 30,
-    "min_batch_size": 10,
-    "max_batch_size": 45,
-    "source_fetch_workers": 6,
-    "max_requests_per_host_sec": 2.0
+    "initial_batch_size": 45,
+    "min_batch_size": 15,
+    "max_batch_size": 60,
+    "source_fetch_workers": 8,
+    "max_requests_per_host_sec": 3.0
   },
   "quality": {
     "max_latency_ms": 400.0,

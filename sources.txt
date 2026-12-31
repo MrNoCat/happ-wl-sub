@@ -37,8 +37,15 @@ whitelist|https://raw.githubusercontent.com/luxxuria/harvester/main/ping_tested.
 whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/source/config/servers.txt
 whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-all.txt
 whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-1.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-2.txt
 whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-3.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-5.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-6.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-7.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-8.txt
 whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-9.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-11.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-12.txt
 
 # --- 4. svinakraft-maker/FlareFeed — Russia Bypass (MIT) ---
 whitelist|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/ru.txt
@@ -53,29 +60,48 @@ public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/
 public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/hysteria2.txt
 public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/trojan.txt
 
-# --- 6. indelingDanil/MyAppVPN-subs — Auto-checked REALITY & EU VLESS (MIT) ---
+# --- 6. indelingDanil/MyAppVPN-subs — Auto-checked REALITY & EU Country VLESS (MIT) ---
 whitelist|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/reality.txt
-public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/DE.txt
 public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/NL.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/DE.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/EE.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/CH.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/SE.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/PL.txt
 public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/FI.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/FR.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/GB.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/AT.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/LV.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/NO.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/TR.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/RU.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/US.txt
 
 # --- 7. FLAT447/v2ray-lists — White / LTE lists (GPL-3.0) ---
 whitelist|https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/WHITE_FULL.txt
 whitelist|https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/BLACK_LTE.txt
 
 # --- 8. nikita29a/FreeProxyList (GPL-3.0) ---
+public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/23.txt
 public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/24.txt
 public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/25.txt
+public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/26.txt
 
 # --- 9. histeenn/VLESS-PO-GRIBI (MIT) ---
 public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/sub.txt
+public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/2.txt
 public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/4.txt
+public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/5.txt
 
 # --- 10. pie-with-jam/PulseProxy — RU Whitelist (30.txt) & Recommended Mirrors (GPL-3.0) ---
 whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
 whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/12.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/1.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/23.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/24.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/25.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/26.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/27.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/28.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/29.txt
