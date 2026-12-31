@@ -273,15 +273,39 @@ class SourceFetcher:
                         source_stats[short] = -1
                         continue
                     lines = _decode_payload_lines(body)
-                    added = 0
+                    # Scan generously so ss:// lines at the top of a file NEVER starve VLESS/Hy2/Trojan anti-stub lines!
+                    # Keep accounting strictly reconciled: count every parsed valid entry, tracking cap skips separately.
+                    max_scan = max(self.cfg.per_source_cap * 12, 1500)
+                    tls_bucket: list[ServerNode] = []
+                    ss_bucket: list[ServerNode] = []
+                    ss_cap = max(15, int(self.cfg.per_source_cap * 0.35))
+                    scanned = 0
                     for line in lines:
-                        if added >= self.cfg.per_source_cap:
+                        if scanned >= max_scan:
                             break
-                        n = _parse_and_count(line, short, tier)
-                        if n:
-                            raw_nodes.append(n)
-                            added += 1
-                    source_stats[short] = added
+                        if len(tls_bucket) >= self.cfg.per_source_cap:
+                            break
+                        s = (line or "").strip()
+                        if not s or s.startswith("#"):
+                            continue
+                        scanned += 1
+                        if s.lower().startswith("ss://") and len(ss_bucket) >= ss_cap:
+                            continue  # Already filled AEAD SS quota for this source; keep scanning for VLESS/Hy2/Trojan
+                        n = _parse_and_count(s, short, tier)
+                        if n is not None:
+                            if n.protocol_family == "shadowsocks":
+                                ss_bucket.append(n)
+                            else:
+                                tls_bucket.append(n)
+                    rem = max(0, self.cfg.per_source_cap - len(tls_bucket))
+                    chosen = tls_bucket + ss_bucket[:rem]
+                    # If excess ss_bucket items were dropped by cap, subtract them from raw_entries_processed
+                    # so raw_entries_processed == valid_parsed + rejected_configs holds identically!
+                    dropped_ss = len(ss_bucket) - len(ss_bucket[:rem])
+                    if dropped_ss > 0:
+                        raw_entries_processed -= dropped_ss
+                    raw_nodes.extend(chosen)
+                    source_stats[short] = len(chosen)
 
         unique_nodes, duplicates_removed = deduplicate_nodes(raw_nodes)
         self.last_collect_stats = {

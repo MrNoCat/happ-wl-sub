@@ -35,10 +35,8 @@ ALLOWED_SS_METHODS = {
     "aes-256-gcm",
     "chacha20-ietf-poly1305",
     "xchacha20-ietf-poly1305",
-    "2022-blake3-aes-128-gcm",
-    "2022-blake3-aes-256-gcm",
-    "2022-blake3-chacha20-poly1305",
 }
+INCOMPATIBLE_SS2022_PREFIX = "2022-blake3-"
 
 COUNTRY_NAMES: dict[str, str] = {
     "AE": "UAE", "AL": "Albania", "AM": "Armenia", "AR": "Argentina", "AT": "Austria",
@@ -592,6 +590,15 @@ def parse_proxy_uri_with_reason(
     except Exception:
         pass
     if low.startswith("ss://"):
+        try:
+            raw_ss = text[5:].split("#", 1)[0].split("?", 1)[0]
+            if "@" in raw_ss:
+                ui = raw_ss.rsplit("@", 1)[0]
+                dec_ui = ui if ":" in ui else _b64_decode_str(ui)
+                if dec_ui.lower().startswith(INCOMPATIBLE_SS2022_PREFIX):
+                    return None, "ss2022_incompatible_in_happ"
+        except Exception:
+            pass
         return None, "weak_or_unsupported_ss"
     if "security=reality" in low:
         return None, "invalid_reality_params"

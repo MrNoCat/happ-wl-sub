@@ -172,6 +172,7 @@ class TestSecurityAuditStage2(unittest.TestCase):
             "https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/",
             "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/",
             "https://raw.githubusercontent.com/luxxuria/harvester/",
+            "https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/",
             "https://raw.githubusercontent.com/FLAT447/v2ray-lists/",
             "https://raw.githubusercontent.com/nikita29a/FreeProxyList/",
             "https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/",

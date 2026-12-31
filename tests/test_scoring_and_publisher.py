@@ -37,13 +37,25 @@ def _make_q(
     state: QualityState = QualityState.HEALTHY,
     jitter: float = 4.0,
 ) -> QualifiedServer:
-    fam = "hysteria2" if proto == ProtocolType.HYSTERIA2 else "vless"
+    fam = (
+        "hysteria2"
+        if proto == ProtocolType.HYSTERIA2
+        else ("shadowsocks" if proto == ProtocolType.SHADOWSOCKS else ("trojan" if proto == ProtocolType.TROJAN_TLS else "vless"))
+    )
     trans = "hysteria" if fam == "hysteria2" else ("xhttp" if proto == ProtocolType.VLESS_XHTTP_TLS else "tcp")
-    sec = "tls" if proto in (ProtocolType.HYSTERIA2, ProtocolType.VLESS_XHTTP_TLS, ProtocolType.VLESS_WS_TLS) else "reality"
-    params = (
-        {"auth": "pass123", "obfs": "", "obfs_password": "", "alpn": ["h3"]}
-        if fam == "hysteria2"
-        else {
+    sec = (
+        "none"
+        if fam == "shadowsocks"
+        else ("tls" if proto in (ProtocolType.HYSTERIA2, ProtocolType.TROJAN_TLS, ProtocolType.VLESS_XHTTP_TLS, ProtocolType.VLESS_WS_TLS) else "reality")
+    )
+    if fam == "hysteria2":
+        params = {"auth": "pass123", "obfs": "", "obfs_password": "", "alpn": ["h3"]}
+    elif fam == "shadowsocks":
+        params = {"method": "aes-256-gcm", "password": "ssPassword123"}
+    elif fam == "trojan":
+        params = {"password": "trPassword123", "fp": "chrome", "alpn": [], "path": "", "host_hdr": "", "serviceName": ""}
+    else:
+        params = {
             "uuid": VALID_UUID,
             "flow": "xtls-rprx-vision" if proto == ProtocolType.VLESS_XTLS else "",
             "fp": "chrome",
@@ -56,7 +68,6 @@ def _make_q(
             "serviceName": "",
             "mode": "auto" if trans == "xhttp" else "",
         }
-    )
     import zlib
     oct4 = 10 + (zlib.crc32(sid.encode("utf-8")) % 220)
     node = ServerNode(
@@ -125,6 +136,24 @@ class TestScoringAndPublisher(unittest.TestCase):
 
         picked2 = select_auto_leader([incumbent, strong_challenger], previous_leader_id="inc", flap_margin=5.0)
         self.assertEqual(picked2.node.server_id, "chal2")  # Significant improvement switches cleanly!
+
+    def test_auto_leader_prefers_healthy_vless_over_shadowsocks_and_throttled_nodes(self):
+        ss_fast = _make_q("ss_1", "DE", ProtocolType.SHADOWSOCKS, ms=75.0, dl_mbps=6.0)
+        vless_good = _make_q("vl_1", "NL", ProtocolType.VLESS_XTLS, ms=110.0, dl_mbps=5.0)
+        vless_throttled = _make_q("vl_slow", "FI", ProtocolType.VLESS_REALITY, ms=80.0, dl_mbps=0.04)
+
+        picked = select_auto_leader([ss_fast, vless_good, vless_throttled])
+        self.assertEqual(picked.node.server_id, "vl_1")
+
+        # On a shared IP, faster XTLS MUST win over slower throttled VLESS gRPC!
+        shared_grpc = _make_q("nl_grpc", "NL", ProtocolType.VLESS_REALITY, ms=145.0, dl_mbps=0.04)
+        shared_xtls = _make_q("nl_xtls", "NL", ProtocolType.VLESS_XTLS, ms=85.0, dl_mbps=6.0)
+        shared_grpc.node.resolved_ipv4 = "82.41.188.64"
+        shared_xtls.node.resolved_ipv4 = "82.41.188.64"
+        slots = organize_main_slots([shared_grpc, shared_xtls])
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0].node.server_id, "nl_xtls")
+        self.assertEqual(slots[0].display_name, "🇳🇱 Netherlands | XTLS")
 
     def test_structured_slots_and_strict_lte_isolation(self):
         items = [

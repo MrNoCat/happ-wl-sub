@@ -1,14 +1,15 @@
 # Active Russian anti-stub / whitelist-bypass public community repositories
-# (all 9 repositories below have audited GitHub SPDX open-source licenses):
+# (all 10 repositories below have audited GitHub SPDX open-source licenses):
 #   - igareck/vpn-configs-for-russia     : GPL-3.0 (white-CIDR, white-SNI, RU mobile)
-#   - whoahaow/rjsxrd                    : MIT     (whitelist bypass mirrors bypass-1..12)
-#   - kort0881/vpn-vless-configs-russia  : GPL-3.0 (RU-SNI VLESS + strict-TLS Hysteria2/Trojan)
-#   - svinakraft-maker/FlareFeed         : MIT     (RU bypass ru.txt, fastest.txt, hysteria2.txt)
-#   - luxxuria/harvester                 : MIT     (ping_tested & speed_tested RU VLESS)
+#   - whoahaow/rjsxrd                    : MIT     (whitelist bypass mirrors + direct RU servers)
+#   - svinakraft-maker/FlareFeed         : MIT     (RU bypass ru.txt, vless.txt, fastest.txt, hy2)
+#   - kort0881/vpn-vless-configs-russia  : GPL-3.0 (RU-SNI VLESS, clean VLESS/Hy2/Trojan)
+#   - luxxuria/harvester                 : MIT     (hourly live-tested RU VLESS)
+#   - indelingDanil/MyAppVPN-subs        : MIT     (auto-checked REALITY & EU country VLESS)
 #   - FLAT447/v2ray-lists                : GPL-3.0 (WHITE_FULL & BLACK_LTE)
 #   - nikita29a/FreeProxyList            : GPL-3.0 (RU VLESS / XHTTP / WS / Hy2 mirrors)
 #   - histeenn/VLESS-PO-GRIBI            : MIT     (RU VLESS Reality / XTLS / XHTTP subs)
-#   - pie-with-jam/PulseProxy            : GPL-3.0 (RU VLESS Reality / XTLS mirrors)
+#   - pie-with-jam/PulseProxy            : GPL-3.0 (RU mirrors 1,6,12,24-27,29,30 whitelist)
 #
 # IMPORTANT AUTHORIZATION NOTICE (v2.2):
 #   An open-source license on a GitHub repository covers ONLY the repository code/files —
@@ -28,48 +29,53 @@ whitelist|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/
 public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt
 public|https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt
 
-# --- 2. whoahaow/rjsxrd — Whitelist Bypass (MIT) ---
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-1.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-2.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-3.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-4.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-6.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-9.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-11.txt
-whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-12.txt
-
-# --- 3. svinakraft-maker/FlareFeed — Russia Bypass (MIT) ---
-whitelist|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/ru.txt
-whitelist|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/fastest.txt
-public|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/hysteria2.txt
-public|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/vless.txt
-
-# --- 4. kort0881/vpn-vless-configs-russia — RU SNI, Hysteria2 & Trojan (GPL-3.0) ---
-whitelist|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/ru-sni-local/vless.txt
-whitelist|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/ru-sni/vless.txt
-public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/hysteria2.txt
-public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/trojan.txt
-
-# --- 5. luxxuria/harvester — Pre-tested RU VLESS (MIT) ---
+# --- 2. luxxuria/harvester — Hourly live-tested RU VLESS (MIT) ---
 whitelist|https://raw.githubusercontent.com/luxxuria/harvester/main/speed_tested.txt
 whitelist|https://raw.githubusercontent.com/luxxuria/harvester/main/ping_tested.txt
 
-# --- 6. FLAT447/v2ray-lists — White / LTE lists (GPL-3.0) ---
+# --- 3. whoahaow/rjsxrd — Whitelist Bypass & Direct RU Relays (MIT) ---
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/source/config/servers.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-all.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-1.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-3.txt
+whitelist|https://raw.githubusercontent.com/whoahaow/rjsxrd/main/githubmirror/bypass/bypass-9.txt
+
+# --- 4. svinakraft-maker/FlareFeed — Russia Bypass (MIT) ---
+whitelist|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/ru.txt
+whitelist|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/fastest.txt
+public|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/vless.txt
+public|https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/hysteria2.txt
+
+# --- 5. kort0881/vpn-vless-configs-russia — RU SNI, Clean VLESS, Hysteria2 & Trojan (GPL-3.0) ---
+whitelist|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/ru-sni-local/vless.txt
+whitelist|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/ru-sni/vless.txt
+public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/vless.txt
+public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/hysteria2.txt
+public|https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/trojan.txt
+
+# --- 6. indelingDanil/MyAppVPN-subs — Auto-checked REALITY & EU VLESS (MIT) ---
+whitelist|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/reality.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/DE.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/NL.txt
+public|https://raw.githubusercontent.com/indelingDanil/MyAppVPN-subs/output/by-country/FI.txt
+
+# --- 7. FLAT447/v2ray-lists — White / LTE lists (GPL-3.0) ---
 whitelist|https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/WHITE_FULL.txt
 whitelist|https://raw.githubusercontent.com/FLAT447/v2ray-lists/main/BLACK_LTE.txt
 
-# --- 7. nikita29a/FreeProxyList (GPL-3.0) ---
+# --- 8. nikita29a/FreeProxyList (GPL-3.0) ---
 public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/24.txt
 public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/25.txt
-public|https://raw.githubusercontent.com/nikita29a/FreeProxyList/main/mirror/23.txt
 
-# --- 8. histeenn/VLESS-PO-GRIBI (MIT) ---
-public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/2.txt
+# --- 9. histeenn/VLESS-PO-GRIBI (MIT) ---
+public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/sub.txt
 public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/4.txt
-public|https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/main/deploy/subscriptions/5.txt
 
-# --- 9. pie-with-jam/PulseProxy (GPL-3.0) ---
+# --- 10. pie-with-jam/PulseProxy — RU Whitelist (30.txt) & Recommended Mirrors (GPL-3.0) ---
+whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
+whitelist|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/12.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/24.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/25.txt
 public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/26.txt
-public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/30.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/27.txt
+public|https://raw.githubusercontent.com/pie-with-jam/PulseProxy/main/githubmirror/29.txt

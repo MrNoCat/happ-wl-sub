@@ -216,23 +216,53 @@ def compute_score(
     )
 
 
+def _is_tls_antistub_proto(item: QualifiedServer) -> bool:
+    return item.node.protocol_family in ("vless", "hysteria2", "trojan")
+
+
+def _has_usable_speed(item: QualifiedServer, min_mbps: float = 0.5) -> bool:
+    return item.speed is not None and item.speed.download_mbps is not None and item.speed.download_mbps >= min_mbps
+
+
 def select_auto_leader(
     candidates: list[QualifiedServer],
     previous_leader_id: str = "",
     flap_margin: float = 5.0,
 ) -> QualifiedServer | None:
     """
-    Pick the 'Auto — Самый быстрый ⚡' leader by highest composite score (not lowest raw ping),
-    applying anti-flap hysteresis so minor latency shifts don't churn the active server.
+    Pick the 'Auto — Самый быстрый ⚡' leader strictly preferring reliable anti-TSPU TLS/REALITY
+    protocols with verified usable throughput (>= 0.5 Mbps), applying anti-flap hysteresis:
+      1. Healthy TLS/REALITY (VLESS / Hysteria2 / Trojan) with usable speed (>= 0.5 Mbps)
+      2. Healthy any-protocol with usable speed (>= 0.5 Mbps)
+      3. Healthy any-protocol
+      4. Degraded TLS/REALITY with usable speed (>= 0.5 Mbps)
+      5. Fallback: highest-scoring remaining SLA-passing server
     """
-    healthy = [c for c in candidates if c.state == QualityState.HEALTHY]
-    pool = healthy if healthy else [c for c in candidates if c.state == QualityState.DEGRADED]
+    sla_ok = [c for c in candidates if c.score.sla_passed]
+    if not sla_ok:
+        return None
+
+    healthy = [c for c in sla_ok if c.state == QualityState.HEALTHY]
+    degraded = [c for c in sla_ok if c.state == QualityState.DEGRADED]
+
+    tiers = [
+        [c for c in healthy if _is_tls_antistub_proto(c) and _has_usable_speed(c)],
+        [c for c in healthy if _has_usable_speed(c)],
+        healthy,
+        [c for c in degraded if _is_tls_antistub_proto(c) and _has_usable_speed(c)],
+        degraded,
+    ]
+    pool: list[QualifiedServer] = []
+    for t in tiers:
+        if t:
+            pool = t
+            break
     if not pool:
         return None
 
     ranked = sorted(
         pool,
-        key=lambda c: (-c.score.total_score, -c.score.confidence_score, c.probe.effective_latency_ms or 9999.0),
+        key=lambda c: (-c.score.total_score, -c.score.confidence_score, c.probe.sla_latency_ms or 9999.0),
     )
     best = ranked[0]
 
@@ -312,19 +342,33 @@ def organize_main_slots(
         flag = iso_to_flag(iso)
         cname = country_name(iso)
         cc_items = [c for c in ranked if c.node.country_iso == iso and c.node.server_id not in used_ids]
-        # Prefer VLESS (non-Vision) first, then XTLS (Vision), then Hysteria2/Trojan/SS
-        slot_Order = [
-            ("VLESS", lambda c: c.node.protocol_type in (ProtocolType.VLESS_REALITY, ProtocolType.VLESS_WS_TLS, ProtocolType.VLESS_XHTTP_TLS)),
+        slot_defs = [
             ("XTLS", lambda c: c.node.protocol_type == ProtocolType.VLESS_XTLS),
+            ("VLESS", lambda c: c.node.protocol_type in (ProtocolType.VLESS_REALITY, ProtocolType.VLESS_WS_TLS, ProtocolType.VLESS_XHTTP_TLS)),
             ("Hysteria2", lambda c: c.node.protocol_type == ProtocolType.HYSTERIA2),
             ("Trojan", lambda c: c.node.protocol_type == ProtocolType.TROJAN_TLS),
             ("Shadowsocks", lambda c: c.node.protocol_type == ProtocolType.SHADOWSOCKS),
         ]
-        for suffix, pred in slot_Order:
-            for item in cc_items:
-                if item.node.server_id not in used_ids and pred(item):
-                    _add_slot(item, f"{flag} {cname} | {suffix}", f"{iso}:{suffix}")
-                    break
+        # Evaluate each slot's best candidate and assign in best-quality order so a slow gRPC node
+        # on a shared IP NEVER crowds out a faster XTLS Vision / XHTTP node on the same IP!
+        slot_best: list[tuple[tuple[int, float, float], str, QualifiedServer]] = []
+        for suffix, pred in slot_defs:
+            matches = [it for it in cc_items if pred(it)]
+            if matches:
+                top = matches[0]  # cc_items is already sorted by (Healthy, -score, sla_ms)
+                rank_key = (
+                    0 if top.state == QualityState.HEALTHY else 1,
+                    -top.score.total_score,
+                    top.probe.sla_latency_ms or 9999.0,
+                )
+                slot_best.append((rank_key, suffix, top))
+        slot_best.sort(key=lambda x: x[0])
+
+        # Re-present VLESS before XTLS when both exist on distinct IPs, matching screenshot layout
+        chosen_for_cc: list[tuple[str, QualifiedServer]] = []
+        for _rk, suffix, top in slot_best:
+            if _add_slot(top, f"{flag} {cname} | {suffix}", f"{iso}:{suffix}"):
+                chosen_for_cc.append((suffix, top))
 
     # 1. Preferred target European countries (NL, DE, EE, CH, SE, PL, FI)
     for iso in order:

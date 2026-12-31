@@ -49,6 +49,7 @@ class TestParsersAndCompat(unittest.TestCase):
             f"vless://{VALID_UUID}@95.85.226.142:443?security=tls&type=ws&alpn=[\"h2\"]&sni=a.example.net#Bad",
             f"vless://{VALID_UUID}@127.0.0.1:443?security=reality&type=tcp&pbk={VALID_PBK}&sni=yandex.ru#SSRF",
             "ss://" + base64.urlsafe_b64encode(b"rc4-md5:weak").decode() + "@95.85.226.142:8388#WeakCipher",
+            "ss://" + base64.urlsafe_b64encode(b"2022-blake3-chacha20-poly1305:testkey12345678901234567890=").decode() + "@52.209.66.43:443#IncompatibleSS2022",
             f"vless://{VALID_UUID}@95.85.226.142:443?security=reality&type=tcp&pbk=too_short&sni=yandex.ru#BadPBK",
         ]
         for uri in bad_uris:

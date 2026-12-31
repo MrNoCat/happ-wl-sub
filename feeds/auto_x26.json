@@ -86,10 +86,10 @@
         "tag": "proxy-1",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "52.209.66.43",
-          "port": 443,
-          "method": "2022-blake3-chacha20-poly1305",
-          "password": "/8uKX0IjXwPx5O2wY7noT+JBjLDFIvNOSPQJVjZJJGM="
+          "address": "45.43.206.117",
+          "port": 19999,
+          "method": "aes-256-gcm",
+          "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
         },
         "streamSettings": {
           "network": "tcp",
@@ -106,20 +106,18 @@
           "address": "82.41.188.64",
           "port": 443,
           "id": "b1bf111a-d45f-4529-8461-c97ff9896513",
-          "encryption": "none"
+          "encryption": "none",
+          "flow": "xtls-rprx-vision"
         },
         "streamSettings": {
-          "network": "grpc",
+          "network": "tcp",
           "security": "reality",
           "realitySettings": {
-            "serverName": "31691bg.nl19.velvetoak.icu",
+            "serverName": "1bb0c4t.nl19.velvetoak.icu",
             "fingerprint": "firefox",
-            "publicKey": "hEDeebXZg0sLXpfD3mXYxkQ4xD2ffv4dCRryiiYVAHk",
-            "shortId": "86f4d56626be8838",
+            "publicKey": "2yMc-G_gAXg9FzU3NGFuIXdeHw9sHRoDDxOoBBeiRwQ",
+            "shortId": "e0c65b6bfb585c36",
             "spiderX": "/"
-          },
-          "grpcSettings": {
-            "serviceName": "4086b823c830"
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -129,15 +127,22 @@
       },
       {
         "tag": "proxy-3",
-        "protocol": "shadowsocks",
+        "protocol": "vless",
         "settings": {
-          "address": "45.43.206.117",
-          "port": 19999,
-          "method": "aes-256-gcm",
-          "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
+          "address": "52.210.161.191",
+          "port": 31016,
+          "id": "a4b3ebb6-1bc4-452b-a30b-c3815dccf9ec",
+          "encryption": "none"
         },
         "streamSettings": {
           "network": "tcp",
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "aws.amazon.com",
+            "fingerprint": "chrome",
+            "publicKey": "7bYUXf_BxTl2tokOjrHmVKS9QxJi65s_kdsLrUfGqWQ",
+            "shortId": "b6195160d1118229"
+          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
