@@ -162,21 +162,32 @@ def run_cycle(
         if quarantined_skipped:
             _log(f"[FSM] Skipped {quarantined_skipped} quarantined servers still in cooldown.")
 
-        # 2. Adaptive Stage-1 parallel HTTPS HEAD screening
+        # 2. Adaptive Stage-1 parallel HTTPS HEAD screening (2.5s cap filters out >2.5s cold timeouts early)
         prober = XrayProber(xray_exe, cfg, flat_schema=flat_schema)
         _log(f"[STAGE1] Screening {len(active_candidates)} candidates (initial batch={prober.adaptive.current})...")
-        stage1_winners = prober.screen_candidates(active_candidates, timeout=3.8, start_port=24000)
+        stage1_winners = prober.screen_candidates(active_candidates, timeout=2.5, start_port=24000)
         _log(
             f"[STAGE1] Passed={len(stage1_winners)}/{len(active_candidates)} "
             f"(final batch={prober.adaptive.current}, adjustments={prober.adaptive.adjustments})"
         )
 
-        # Merge previous-live + private seeds directly into Stage-2 sequential verification
+        # Merge previous-live + private seeds directly into Stage-2 sequential verification,
+        # capping duplicate CDN/shared-backend clones (same protocol+SNI+port) at 3 so one CDN
+        # never wastes minutes of Stage-2 speedtests or crowds out independent datacenters!
         stage2_map: dict[str, ServerNode] = {}
         for sn in seed_nodes:
             stage2_map[sn.server_id] = sn
-        for wn, _ in stage1_winners[:75]:
-            stage2_map.setdefault(wn.server_id, wn)
+        backend_counts: dict[tuple[str, str, int], int] = {}
+        for wn, _ in stage1_winners:
+            if len(stage2_map) >= 80:
+                break
+            bkey = (wn.protocol_family, (wn.sni or wn.host).lower(), int(wn.port))
+            if wn.sni and backend_counts.get(bkey, 0) >= 3:
+                continue
+            if wn.server_id not in stage2_map:
+                stage2_map[wn.server_id] = wn
+                if wn.sni:
+                    backend_counts[bkey] = backend_counts.get(bkey, 0) + 1
         stage2_nodes = list(stage2_map.values())[:80]
 
         # Pre-resolve IPv4 & entry GeoIP/ASN for Stage-2 candidates
@@ -230,6 +241,7 @@ def run_cycle(
                 unavailable_fails=cfg.quality.unavailable_fail_threshold,
                 quarantine_fails=cfg.quality.quarantine_fail_threshold,
                 quarantine_cooldown_sec=cfg.schedule.quarantine_cooldown_sec,
+                max_cold_ms=cfg.quality.cold_max_ms,
             )
             sp = speed_map.get(pr.server_id)
             if sp is not None:
@@ -249,7 +261,13 @@ def run_cycle(
             node.country_iso = resolved_iso
             db.upsert_server(node)
 
-            if not probe_passes_sla(pr, max_ms=cfg.quality.max_latency_ms):
+            if not probe_passes_sla(pr, max_ms=cfg.quality.max_latency_ms, max_cold_ms=cfg.quality.cold_max_ms):
+                continue
+            if (
+                sp is not None
+                and sp.download_mbps is not None
+                and sp.download_mbps < cfg.quality.min_download_mbps
+            ):
                 continue
             if node.source_tier == "private":
                 private_working += 1

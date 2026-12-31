@@ -73,6 +73,10 @@ def compute_score(
         max_v = float(max_latency_ms) if max_latency_ms is not None else p95_v
         blended_ms = (0.50 * med_v) + (0.35 * p95_v) + (0.15 * max_v)
         lat_score = max(0.0, min(100.0, 100.0 * (1.0 - (blended_ms / max_ms))))
+        if cold_total_ms is not None and float(cold_total_ms) > max_ms:
+            cold_excess_ratio = (float(cold_total_ms) - max_ms) / max_ms
+            cold_penalty = min(25.0, cold_excess_ratio * 15.0)
+            lat_score = max(0.0, lat_score - cold_penalty)
 
     # 2. Stability (30%): success rate (50%) + low jitter/stddev (30%) + zero disconnects/loss (20%)
     var_ms = jitter_ms if jitter_ms is not None else latency_stddev_ms

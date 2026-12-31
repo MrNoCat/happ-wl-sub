@@ -225,8 +225,19 @@ class TestScoringAndPublisher(unittest.TestCase):
 
             with open(os.path.join(td, "sub.txt"), encoding="utf-8") as sf:
                 orig_sub = sf.read()
-            self.assertIn("🇪🇺 Auto — Самый быстрый ⚡", urllib.parse.unquote(orig_sub))
+            decoded_sub = urllib.parse.unquote(orig_sub)
+            # sub.txt MUST NOT emit a misleading hardcoded single-server Auto clone URI;
+            # instead it uses Happ's client-side lowestdelay auto-select while JSON feeds carry burstObservatory Auto!
+            self.assertNotIn("🇪🇺 Auto — Самый быстрый ⚡", decoded_sub)
+            self.assertIn("#subscription-autoconnect-type: lowestdelay", orig_sub)
             self.assertNotIn("de_slow", orig_sub)
+
+            with open(os.path.join(td, "sub_auto_x26.json"), encoding="utf-8") as jf:
+                j_x26 = json.load(jf)
+            self.assertEqual(j_x26[0]["remarks"], "🇪🇺 Auto — Самый быстрый ⚡")
+            self.assertEqual(j_x26[0]["burstObservatory"]["pingConfig"]["interval"], "10s")
+            self.assertEqual(j_x26[0]["burstObservatory"]["pingConfig"]["timeout"], "4s")
+            self.assertEqual(j_x26[0]["routing"]["balancers"][0]["strategy"]["type"], "leastPing")
 
             # On empty update failure -> MUST preserve last known good sub.txt!
             ok2, _, _, preserved2 = publish_all_feeds(td, cfg, [], [], None, xray_exe=None, preserve_on_empty=True)
@@ -234,6 +245,85 @@ class TestScoringAndPublisher(unittest.TestCase):
             self.assertTrue(preserved2)
             with open(os.path.join(td, "sub.txt"), encoding="utf-8") as sf2:
                 self.assertEqual(sf2.read(), orig_sub)
+
+    def test_client_side_auto_json_includes_all_diverse_verified_ips_and_passes_xray_test(self):
+        repo_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        xray_exe = os.path.join(repo_dir, "xray_bin", "xray.exe")
+        with tempfile.TemporaryDirectory() as td:
+            cfg = AppConfig()
+            # 4 verified servers across 4 distinct /24 subnets + 5 redundant clones in 18.239.83.0/24:
+            # Auto MUST prioritize every distinct /24 first and cap redundant /24 clones at 2!
+            s1 = _make_q("nl_1", "NL", ProtocolType.VLESS_XTLS, ms=75.0, dl_mbps=8.0)
+            s2 = _make_q("nl_2", "NL", ProtocolType.VLESS_XTLS, ms=85.0, dl_mbps=7.0)
+            s3 = _make_q("de_1", "DE", ProtocolType.VLESS_REALITY, ms=90.0, dl_mbps=6.0)
+            s4 = _make_q("de_2", "DE", ProtocolType.VLESS_REALITY, ms=95.0, dl_mbps=5.5)
+            s1.node.resolved_ipv4 = s1.node.host = "18.239.83.10"
+            s2.node.resolved_ipv4 = s2.node.host = "45.43.206.10"
+            s3.node.resolved_ipv4 = s3.node.host = "5.45.103.10"
+            s4.node.resolved_ipv4 = s4.node.host = "173.232.201.10"
+            clones = []
+            for idx in range(5):
+                c = _make_q(f"cf_clone_{idx}", "NL", ProtocolType.VLESS_XTLS, ms=76.0 + idx, dl_mbps=8.0)
+                c.node.resolved_ipv4 = c.node.host = f"18.239.83.{20 + idx}"
+                clones.append(c)
+            all_q = [s1, s2, s3, s4] + clones
+            slots = organize_main_slots(all_q)
+            self.assertEqual(len(slots), 2)
+
+            ok, counts, warnings, _ = publish_all_feeds(
+                td, cfg, slots, all_q, slots[0],
+                xray_exe=xray_exe if os.path.isfile(xray_exe) else None,
+                flat_xray_binary=True,
+            )
+            self.assertTrue(ok, f"publish_all_feeds failed: {warnings}")
+            self.assertEqual(counts["main"], 2)
+            # 4 distinct /24 subnets + 1 backup IP from 18.239.83.0/24 = 5 (never 9!)
+            self.assertEqual(counts["auto"], 5)
+
+            for fname in ("sub_auto_x26.json", "sub_auto.json"):
+                with open(os.path.join(td, fname), encoding="utf-8") as jf:
+                    arr = json.load(jf)
+                auto_entry = arr[0]
+                self.assertEqual(auto_entry["remarks"], cfg.auto_remark)
+                proxy_obs = [ob for ob in auto_entry["outbounds"] if str(ob.get("tag", "")).startswith("proxy-")]
+                self.assertEqual(len(proxy_obs), 5, f"{fname} must prioritize distinct /24 subnets and cap clones at 2!")
+                self.assertEqual(auto_entry["burstObservatory"]["subjectSelector"], ["proxy-"])
+                self.assertEqual(auto_entry["burstObservatory"]["pingConfig"]["timeout"], "4s")
+                self.assertEqual(auto_entry["burstObservatory"]["pingConfig"]["interval"], "10s")
+                self.assertEqual(auto_entry["routing"]["balancers"][0]["strategy"]["type"], "leastPing")
+                self.assertEqual(auto_entry["stats"], {})
+
+            # Plain-text feeds/auto.txt must list all 5 diverse pool servers (not 1 hardcoded clone)
+            with open(os.path.join(td, "feeds", "auto.txt"), encoding="utf-8") as af:
+                auto_lines = [l.strip() for l in af if l.strip() and not l.startswith("#")]
+            self.assertEqual(len(auto_lines), 5)
+
+    def test_slow_cold_handshake_and_throttled_download_rejected_from_publication(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = AppConfig()  # cold_max_ms=1000.0, min_download_mbps=0.5
+            good_eu = _make_q("de_ok", "DE", ProtocolType.VLESS_XTLS, ms=80.0, dl_mbps=5.0)
+            good_eu.probe.total_https_ms = 340.0
+
+            slow_cold_us = _make_q("us_cold", "US", ProtocolType.VLESS_REALITY, ms=155.0, dl_mbps=1.5)
+            slow_cold_us.probe.total_https_ms = 2480.7  # Showed n/a in Happ!
+
+            throttled_nl = _make_q("nl_slow", "NL", ProtocolType.VLESS_XTLS, ms=73.8, dl_mbps=0.14)
+            throttled_nl.probe.total_https_ms = 642.3  # Showed 1955ms in Happ!
+
+            slots = organize_main_slots([good_eu, slow_cold_us, throttled_nl])
+            ok, counts, warnings, _ = publish_all_feeds(
+                td, cfg, slots, [good_eu, slow_cold_us, throttled_nl], good_eu, xray_exe=None,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(counts["main"], 1)
+            self.assertEqual(counts["auto"], 1)
+            self.assertTrue(any("2480.7ms > 1000.0ms" in w for w in warnings), warnings)
+            self.assertTrue(any("0.14 Mbps < 0.5 Mbps" in w for w in warnings), warnings)
+
+            # Scoring must also rank faster cold handshake higher at identical repeat latency
+            sc_fast_cold = compute_score(120.0, 100.0, 2.0, 0, 5.0, 2.0, 0.0, 2.0, 100.0, cold_total_ms=320.0)
+            sc_slow_cold = compute_score(120.0, 100.0, 2.0, 0, 5.0, 2.0, 0.0, 2.0, 100.0, cold_total_ms=850.0)
+            self.assertGreater(sc_fast_cold.total_score, sc_slow_cold.total_score)
 
 
 if __name__ == "__main__":

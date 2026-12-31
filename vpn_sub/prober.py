@@ -719,7 +719,7 @@ class XrayProber:
                     cold_max_ms=self.cfg.quality.cold_max_ms,
                     direct_tcp_ms=tcp_rtt,
                 )
-                if probe_passes_sla(pr, max_ms=self.cfg.quality.max_latency_ms):
+                if probe_passes_sla(pr, max_ms=self.cfg.quality.max_latency_ms, max_cold_ms=self.cfg.quality.cold_max_ms):
                     real_ok = False
                     if detect_exit:
                         ex_cc, geo_ok = detect_exit_country(port, timeout=2.0)

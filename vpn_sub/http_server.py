@@ -48,7 +48,9 @@ def create_subscription_server(repo_dir: str, cfg: AppConfig, host: str = "127.0
             self.send_header("Profile-Update-Interval", "2")
             self.send_header("Subscription-Userinfo", "upload=0; download=0; total=0; expire=0")
             self.send_header("ping-type", "proxy-head")
-            self.send_header("proxy-ping-mode", "keepalive")
+            self.send_header("proxy-ping-mode", "default")
+            self.send_header("subscription-autoconnect", "1")
+            self.send_header("subscription-autoconnect-type", "lowestdelay")
             self.send_header("check-url-via-proxy", cfg.check_url)
             self.send_header("Cache-Control", "public, max-age=120")
 

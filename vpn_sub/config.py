@@ -46,7 +46,8 @@ class QualityConfig:
     speed_download_bytes: int = 131072   # 128 KB bounded test
     speed_upload_bytes: int = 32768      # 32 KB bounded test
     speed_timeout_sec: float = 4.5
-    cold_max_ms: float = 3200.0
+    cold_max_ms: float = 1000.0
+    min_download_mbps: float = 0.5
 
 
 @dataclass

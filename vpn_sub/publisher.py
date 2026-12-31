@@ -95,17 +95,91 @@ def build_happ_dns() -> dict[str, Any]:
     }
 
 
+def _ipv4_prefix24(addr: str) -> str:
+    parts = (addr or "").split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return ".".join(parts[:3])
+    return (addr or "").lower()
+
+
+def _build_auto_pool(
+    items: list[QualifiedServer],
+    leader: QualifiedServer,
+    extra_pool: list[QualifiedServer] | None = None,
+    max_outbounds: int = 12,
+    max_per_prefix24: int = 2,
+) -> list[QualifiedServer]:
+    """
+    Assemble a broad, network-diverse pool of distinct working servers for client-side
+    `burstObservatory` + `leastPing` failover on the user's own network:
+      - Pass 1 (max diversity): add `leader` first (`proxy-1` = initial `fallbackTag`),
+        then 1 best server per distinct `/24` subnet & backend across `items` + `extra_pool`
+        so redundant CDN edge IPs in a single `/24` NEVER crowd out independent datacenters/ASNs!
+      - Pass 2 (backup depth): top up remaining slots with at most `max_per_prefix24` (default 2)
+        IPs per `/24` subnet for edge failover.
+    """
+    ordered: list[QualifiedServer] = []
+    seen_ids: set[str] = set()
+    seen_eps: set[tuple[str, int, str]] = set()
+    prefix_counts: dict[str, int] = {}
+
+    def _try_add(srv: QualifiedServer, cap_for_prefix: int):
+        if len(ordered) >= max_outbounds:
+            return
+        addr = (srv.node.resolved_ipv4 or srv.node.host).lower()
+        ep = (addr, int(srv.node.port), srv.node.protocol_family)
+        pfx = _ipv4_prefix24(addr)
+        if srv.node.server_id in seen_ids or ep in seen_eps:
+            return
+        if prefix_counts.get(pfx, 0) >= cap_for_prefix:
+            return
+        seen_ids.add(srv.node.server_id)
+        seen_eps.add(ep)
+        prefix_counts[pfx] = prefix_counts.get(pfx, 0) + 1
+        ordered.append(srv)
+
+    ranked_extra = sorted(
+        extra_pool or [],
+        key=lambda c: (
+            0 if c.state == QualityState.HEALTHY else 1,
+            -c.score.total_score,
+            c.probe.total_https_ms if c.probe.total_https_ms is not None else 9999.0,
+            c.probe.sla_latency_ms or 9999.0,
+        ),
+    )
+
+    # Pass 1: 1 best server per distinct /24 subnet across leader, main slots, and extra_pool
+    _try_add(leader, cap_for_prefix=1)
+    for x in items:
+        _try_add(x, cap_for_prefix=1)
+    for x in ranked_extra:
+        _try_add(x, cap_for_prefix=1)
+
+    # Pass 2: allow up to `max_per_prefix24` backup edge IPs per /24 subnet
+    if max_per_prefix24 > 1 and len(ordered) < max_outbounds:
+        for x in items:
+            _try_add(x, cap_for_prefix=max_per_prefix24)
+        for x in ranked_extra:
+            _try_add(x, cap_for_prefix=max_per_prefix24)
+
+    return ordered
+
+
 def build_auto_failover_json(
     items: list[QualifiedServer],
     leader: QualifiedServer,
     cfg: AppConfig,
     flat_schema: bool,
+    extra_pool: list[QualifiedServer] | None = None,
+    max_outbounds: int = 12,
 ) -> dict[str, Any]:
     """
-    Build '🇪🇺 Auto — Самый быстрый ⚡' Xray JSON config with real burstObservatory + leastPing
-    automatic failover across all healthy servers (fallbackTag pinned to the highest-scoring leader).
+    Build '🇪🇺 Auto — Самый быстрый ⚡' Xray JSON config with real client-side
+    `burstObservatory` + `leastPing` across ALL verified working unique-IP servers.
+    Measures latency directly from the user's own Wi-Fi / LTE / ISP network every 10s
+    and automatically switches to whichever server is fastest and alive for the user.
     """
-    ordered = [leader] + [x for x in items if x.node.server_id != leader.node.server_id]
+    ordered = _build_auto_pool(items, leader, extra_pool=extra_pool, max_outbounds=max_outbounds)
     outbounds = [
         build_xray_outbound(item.node, f"proxy-{idx}", flat_schema=flat_schema, use_keepalive=True)
         for idx, item in enumerate(ordered, 1)
@@ -125,9 +199,9 @@ def build_auto_failover_json(
             "pingConfig": {
                 "destination": cfg.check_url,
                 "connectivity": "",
-                "interval": "15s",
+                "interval": "10s",
                 "sampling": 2,
-                "timeout": "2s",
+                "timeout": "4s",
             },
         },
         "routing": {
@@ -192,7 +266,7 @@ def build_subscription_headers(cfg: AppConfig, title_suffix: str = "") -> list[s
         f"#profile-title: {title}",
         "#profile-update-interval: 2",
         "#ping-type: proxy-head",
-        "#proxy-ping-mode: keepalive",
+        "#proxy-ping-mode: default",
         "#proxy-ping-timeout: 10",
         f"#check-url-via-proxy: {cfg.check_url}",
         "#ping-result: time",
@@ -233,17 +307,19 @@ def _filter_feed_subsets(
     """
     fast_items = [
         x for x in main_slots
-        if probe_passes_sla(x.probe, max_ms=cfg.quality.fast_latency_ms)
+        if probe_passes_sla(x.probe, max_ms=cfg.quality.fast_latency_ms, max_cold_ms=cfg.quality.cold_max_ms)
     ]
     stable_items = []
     for x in main_slots:
         if x.state != QualityState.HEALTHY:
             continue
-        if not probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms):
+        if not probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms, max_cold_ms=cfg.quality.cold_max_ms):
             continue
         if x.probe.disconnect_count != 0 or x.probe.success_rate_pct < 99.0:
             continue
         if x.speed is None or x.speed.jitter_ms is None or x.speed.download_mbps is None:
+            continue
+        if x.speed.download_mbps < cfg.quality.min_download_mbps:
             continue
         if x.speed.jitter_ms > cfg.quality.stable_max_jitter_ms:
             continue
@@ -263,13 +339,13 @@ def _filter_feed_subsets(
         x for x in all_qualified
         if x.lte_verified
         and x.state in (QualityState.HEALTHY, QualityState.DEGRADED)
-        and probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms)
+        and probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms, max_cold_ms=cfg.quality.cold_max_ms)
     ]
     for idx, x in enumerate(lte_items, 1):
         if not x.display_name:
             x.display_name = f"🇪🇺 LTE | Резерв #{idx}"
 
-    auto_items = list(main_slots) if leader else []
+    auto_items = _build_auto_pool(main_slots, leader, extra_pool=all_qualified, max_outbounds=12) if leader else []
 
     def _lead(sub: list[QualifiedServer]) -> QualifiedServer | None:
         if not sub:
@@ -298,18 +374,37 @@ def _render_feed_artifacts(
     title_suffix: str,
     cfg: AppConfig,
     include_auto_entry: bool = True,
+    extra_auto_pool: list[QualifiedServer] | None = None,
 ) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Render all 4 formats for a feed:
+      - JSON feeds (`_x26.json`, `_legacy.json`): prepend genuine client-side
+        `🇪🇺 Auto — Самый быстрый ⚡` (burstObservatory + leastPing across ALL verified
+        unique-IP servers on the user's own network!).
+      - Plain-text / Base64 URI feeds (`.txt`, `_b64.txt`): NEVER emit a fake hardcoded
+        single-server `Auto` clone URI! Instead emit real server URIs paired with
+        Happ's native `#subscription-autoconnect-type: lowestdelay` client-side auto-selection.
+    """
     headers = build_subscription_headers(cfg, title_suffix=title_suffix)
     uris: list[str] = []
     json_x26: list[dict[str, Any]] = []
     json_legacy: list[dict[str, Any]] = []
 
     if items and leader and include_auto_entry:
-        uris.append(build_clean_uri(leader.node, cfg.auto_remark))
-        json_x26.append(build_auto_failover_json(items, leader, cfg, flat_schema=True))
-        json_legacy.append(build_auto_failover_json(items, leader, cfg, flat_schema=False))
+        json_x26.append(
+            build_auto_failover_json(items, leader, cfg, flat_schema=True, extra_pool=extra_auto_pool)
+        )
+        json_legacy.append(
+            build_auto_failover_json(items, leader, cfg, flat_schema=False, extra_pool=extra_auto_pool)
+        )
 
-    if feed_name != "auto":
+    if feed_name == "auto":
+        # For plain-text URI auto feed, output ALL verified unique-IP servers in the pool
+        # so Happ's `#subscription-autoconnect-type: lowestdelay` probes & picks fastest on user's network!
+        for idx, item in enumerate(items, 1):
+            label = item.display_name or f"🇪🇺 Auto Pool #{idx}"
+            uris.append(build_clean_uri(item.node, label))
+    else:
         for item in items:
             uris.append(build_clean_uri(item.node, item.display_name))
             json_x26.append(build_single_node_json(item, flat_schema=True))
@@ -374,16 +469,26 @@ def publish_all_feeds(
     root_sub = os.path.join(repo_dir, "sub.txt")
     priv_allowed = (cfg.publish_mode != "public_repo") if allow_private_nodes is None else bool(allow_private_nodes)
 
-    # 1. Strict latency SLA (P50/P95/Max), privacy boundary, & compatibility pre-gate
+    # 1. Strict latency SLA (P50/P95/Max + Cold HTTPS HEAD cap), min speed, privacy boundary, & compat pre-gate
     verified_slots: list[QualifiedServer] = []
     seen_ids: set[str] = set()
     for item in main_slots:
         if not priv_allowed and item.node.source_tier == "private":
             warnings.append(f"Privacy gate excluded private server from public repo feed: {item.display_name}")
             continue
-        if not probe_passes_sla(item.probe, max_ms=cfg.quality.max_latency_ms):
+        if not probe_passes_sla(item.probe, max_ms=cfg.quality.max_latency_ms, max_cold_ms=cfg.quality.cold_max_ms):
             warnings.append(
-                f"Excluded {item.display_name}: SLA latency {item.probe.sla_latency_ms}ms > {cfg.quality.max_latency_ms}ms"
+                f"Excluded {item.display_name}: SLA latency {item.probe.sla_latency_ms}ms > {cfg.quality.max_latency_ms}ms "
+                f"or cold {item.probe.total_https_ms}ms > {cfg.quality.cold_max_ms}ms"
+            )
+            continue
+        if (
+            item.speed is not None
+            and item.speed.download_mbps is not None
+            and item.speed.download_mbps < cfg.quality.min_download_mbps
+        ):
+            warnings.append(
+                f"Excluded throttled {item.display_name}: download {item.speed.download_mbps} Mbps < {cfg.quality.min_download_mbps} Mbps"
             )
             continue
         if item.node.server_id in seen_ids:
@@ -399,12 +504,17 @@ def publish_all_feeds(
     filtered_all_q = [
         x for x in all_qualified
         if (priv_allowed or x.node.source_tier != "private")
-        and probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms)
+        and probe_passes_sla(x.probe, max_ms=cfg.quality.max_latency_ms, max_cold_ms=cfg.quality.cold_max_ms)
+        and (
+            x.speed is None
+            or x.speed.download_mbps is None
+            or x.speed.download_mbps >= cfg.quality.min_download_mbps
+        )
     ]
 
     if not verified_slots:
         if preserve_on_empty and os.path.isfile(root_sub):
-            warnings.append("0 qualified servers passed strict <=400ms SLA & compat gates; preserved last known good subscription.")
+            warnings.append("0 qualified servers passed strict <=400ms SLA, cold-ping, speed & compat gates; preserved last known good subscription.")
             return False, {}, warnings, True
         return False, {}, warnings + ["0 qualified servers available to publish."], False
 
@@ -417,7 +527,17 @@ def publish_all_feeds(
     feed_counts: dict[str, int] = {}
 
     for fname, (sub_items, sub_leader, suffix) in subsets.items():
-        rendered[fname] = _render_feed_artifacts(fname, sub_items, sub_leader, suffix, cfg, include_auto_entry=True)
+        # For main and auto JSON feeds, pass the full verified unique-IP pool into Auto failover
+        extra_pool = filtered_all_q if fname in ("main", "auto") else None
+        rendered[fname] = _render_feed_artifacts(
+            fname,
+            sub_items,
+            sub_leader,
+            suffix,
+            cfg,
+            include_auto_entry=True,
+            extra_auto_pool=extra_pool,
+        )
         feed_counts[fname] = len(sub_items)
 
     # 2. Validate generated JSON via real `xray run -test` before touching live files!

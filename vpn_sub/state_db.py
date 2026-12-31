@@ -351,6 +351,7 @@ class StateDB:
         unavailable_fails: int = 2,
         quarantine_fails: int = 4,
         quarantine_cooldown_sec: int = 21600,
+        max_cold_ms: float | None = None,
     ) -> QualityState:
         """
         Record a real probe measurement (tagged strictly with network_type='home'|'lte')
@@ -413,7 +414,7 @@ class StateDB:
         home_v = int(row["home_verified"])
         lte_v = int(row["lte_verified"])
 
-        sla_ok = probe_passes_sla(probe, max_ms=max_ms)
+        sla_ok = probe_passes_sla(probe, max_ms=max_ms, max_cold_ms=max_cold_ms)
         strict_pass = (
             sla_ok
             and probe.success_rate_pct >= 66.0

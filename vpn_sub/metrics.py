@@ -67,6 +67,7 @@ def compute_run_metrics(
       - strict <= max_ms SLA applies consistently to P50, P95, AND Max!
     """
     max_ms = cfg.quality.max_latency_ms
+    max_cold_ms = cfg.quality.cold_max_ms
     total_checked = len(all_probes)
     working_probes: list[ProbeResult] = []
     over_400_probes: list[ProbeResult] = []
@@ -74,13 +75,13 @@ def compute_run_metrics(
     stage2_failure_reasons: dict[str, int] = {}
 
     for p in all_probes:
-        if probe_passes_sla(p, max_ms=max_ms):
+        if probe_passes_sla(p, max_ms=max_ms, max_cold_ms=max_cold_ms):
             working_probes.append(p)
         elif p.success and p.sla_latency_ms is not None and p.sla_latency_ms > max_ms:
             over_400_probes.append(p)
         else:
             failed_probes.append(p)
-            reason = p.error_type or "probe_failed"
+            reason = p.error_type or ("cold_over_limit" if p.success else "probe_failed")
             stage2_failure_reasons[reason] = stage2_failure_reasons.get(reason, 0) + 1
 
     # Latency distribution across SLA-passing working servers (using repeat median P50 + worst SLA)
@@ -305,7 +306,8 @@ def write_status_and_report(
         "",
         f"- **Updated (UTC):** `{metrics.finished_at_utc}`",
         f"- **Probe Node:** `{metrics.probe_id}` (`network_type={metrics.network_type}`, `publish_mode={cfg.publish_mode}`)",
-        f"- **Strict Latency SLA:** `P50 <= {int(cfg.quality.max_latency_ms)} ms AND P95 <= {int(cfg.quality.max_latency_ms)} ms AND Max <= {int(cfg.quality.max_latency_ms)} ms`",
+        f"- **Strict Latency SLA:** `Repeat P50/P95/Max <= {int(cfg.quality.max_latency_ms)} ms AND Cold HTTPS HEAD <= {int(cfg.quality.cold_max_ms)} ms AND DL >= {cfg.quality.min_download_mbps} Mbps`",
+        f"- **Client-Side Auto:** `sub_auto.json` (Happ 6.5 / Xray <=26.11) & `sub_auto_x26.json` (Xray 26.12+ / INCY) run Xray `burstObservatory` (`interval=10s`, `timeout=4s`) + `leastPing` directly on the user's network across all verified unique-IP servers (`{metrics.feed_counts.get('auto', 0)}` nodes).",
         f"- **Run Duration:** `{metrics.duration_sec}s`",
         f"- **Auto Leader:** `{metrics.auto_leader_name or 'none'}` (score: `{metrics.auto_leader_score}`, confidence: `{metrics.auto_leader_confidence}`)",
         f"- **Published Integrity:** `{'VERIFIED' if metrics.integrity_verified else 'UNVERIFIED'}` (`manifest.json`, `{cfg.feeds_dir}/checksums.sha256`)",
@@ -345,10 +347,10 @@ def write_status_and_report(
         lines.append("")
 
     lines.extend([
-        "## Published Servers (Separated Cold vs Repeat Breakdown & Honest Observation Span)",
+        "## Published Servers (Cold Happ-Equivalent Ping + Repeat Keep-Alive Breakdown)",
         "",
-        "| Slot | Repeat P50/P95/Max (ms) | Cold TCP/TLS/TTFB/Total (ms) | DL / UL / Jitter | Observed Uptime (n, span) | 24h / 7d / 30d Uptime | Score (Conf) | Auth | State |",
-        "|---|---:|---|---:|---|---|---|---|---|",
+        "| Slot | Cold HTTPS HEAD (Happ ping: TCP/TLS/TTFB/Total ms) | Repeat P50/P95/Max (ms) | DL / UL / Jitter | Observed Uptime (n, span) | 24h / 7d / 30d Uptime | Score (Conf) | Auth | State |",
+        "|---|---:|---:|---:|---|---|---|---|---|",
     ])
     for r in selected_rows:
         dl = f"{r['download_mbps']}" if r["download_mbps"] is not None else "n/a"
@@ -368,8 +370,8 @@ def write_status_and_report(
         safe_name = str(r["name"]).replace("|", "\\|")
         lines.append(
             f"| {safe_name} "
+            f"| **{r['total_https_ms']} ms** ({r['connect_ms']} / {r['tls_ms']} / {r['ttfb_ms']}) "
             f"| {r['https_head_med_ms']} / {r['https_head_p95_ms']} / {r['https_head_max_ms']} ({r['latency_category']}) "
-            f"| {r['connect_ms']} / {r['tls_ms']} / {r['ttfb_ms']} / {r['total_https_ms']} "
             f"| {dl} / {ul} Mbps, {jit} "
             f"| {obs_str} "
             f"| {u24} / {u7} / {u30} "

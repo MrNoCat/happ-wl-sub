@@ -84,15 +84,29 @@
     "outbounds": [
       {
         "tag": "proxy-1",
-        "protocol": "shadowsocks",
+        "protocol": "vless",
         "settings": {
-          "address": "45.43.206.117",
-          "port": 19999,
-          "method": "aes-256-gcm",
-          "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
+          "address": "18.239.83.168",
+          "port": 443,
+          "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
+          "encryption": "none"
         },
         "streamSettings": {
-          "network": "tcp",
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "uk.marzex-special.sbs",
+            "fingerprint": "chrome",
+            "allowInsecure": false,
+            "alpn": [
+              "h3"
+            ]
+          },
+          "xhttpSettings": {
+            "path": "/",
+            "host": "uk.marzex-special.sbs",
+            "mode": "packet-up"
+          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -101,48 +115,15 @@
       },
       {
         "tag": "proxy-2",
-        "protocol": "vless",
+        "protocol": "shadowsocks",
         "settings": {
-          "address": "82.41.188.64",
-          "port": 443,
-          "id": "b1bf111a-d45f-4529-8461-c97ff9896513",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
+          "address": "173.232.201.9",
+          "port": 19999,
+          "method": "aes-256-gcm",
+          "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
         },
         "streamSettings": {
           "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "1bb0c4t.nl19.velvetoak.icu",
-            "fingerprint": "firefox",
-            "publicKey": "2yMc-G_gAXg9FzU3NGFuIXdeHw9sHRoDDxOoBBeiRwQ",
-            "shortId": "e0c65b6bfb585c36",
-            "spiderX": "/"
-          },
-          "sockopt": {
-            "tcpKeepAliveIdle": 300,
-            "tcpKeepAliveInterval": 60
-          }
-        }
-      },
-      {
-        "tag": "proxy-3",
-        "protocol": "vless",
-        "settings": {
-          "address": "52.210.161.191",
-          "port": 31016,
-          "id": "a4b3ebb6-1bc4-452b-a30b-c3815dccf9ec",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "aws.amazon.com",
-            "fingerprint": "chrome",
-            "publicKey": "7bYUXf_BxTl2tokOjrHmVKS9QxJi65s_kdsLrUfGqWQ",
-            "shortId": "b6195160d1118229"
-          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60
@@ -168,9 +149,9 @@
       "pingConfig": {
         "destination": "https://www.gstatic.com/generate_204",
         "connectivity": "",
-        "interval": "15s",
+        "interval": "10s",
         "sampling": 2,
-        "timeout": "2s"
+        "timeout": "4s"
       }
     },
     "routing": {
@@ -209,7 +190,7 @@
     }
   },
   {
-    "remarks": "🇳🇱 Netherlands | XTLS",
+    "remarks": "🇬🇧 United Kingdom | VLESS",
     "log": {
       "loglevel": "warning"
     },
@@ -294,21 +275,26 @@
         "tag": "proxy",
         "protocol": "vless",
         "settings": {
-          "address": "82.41.188.64",
+          "address": "18.239.83.168",
           "port": 443,
-          "id": "b1bf111a-d45f-4529-8461-c97ff9896513",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
+          "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
+          "encryption": "none"
         },
         "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "1bb0c4t.nl19.velvetoak.icu",
-            "fingerprint": "firefox",
-            "publicKey": "2yMc-G_gAXg9FzU3NGFuIXdeHw9sHRoDDxOoBBeiRwQ",
-            "shortId": "e0c65b6bfb585c36",
-            "spiderX": "/"
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "uk.marzex-special.sbs",
+            "fingerprint": "chrome",
+            "allowInsecure": false,
+            "alpn": [
+              "h3"
+            ]
+          },
+          "xhttpSettings": {
+            "path": "/",
+            "host": "uk.marzex-special.sbs",
+            "mode": "packet-up"
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -437,154 +423,13 @@
         "tag": "proxy",
         "protocol": "shadowsocks",
         "settings": {
-          "address": "45.43.206.117",
+          "address": "173.232.201.9",
           "port": 19999,
           "method": "aes-256-gcm",
           "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
         },
         "streamSettings": {
           "network": "tcp",
-          "sockopt": {
-            "tcpKeepAliveIdle": 300,
-            "tcpKeepAliveInterval": 60
-          }
-        }
-      },
-      {
-        "tag": "direct",
-        "protocol": "freedom",
-        "settings": {
-          "domainStrategy": "UseIPv4"
-        }
-      },
-      {
-        "tag": "block",
-        "protocol": "blackhole"
-      }
-    ],
-    "routing": {
-      "domainStrategy": "IPIfNonMatch",
-      "rules": [
-        {
-          "type": "field",
-          "ip": [
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
-            "127.0.0.0/8",
-            "::1/128",
-            "fc00::/7"
-          ],
-          "outboundTag": "direct"
-        },
-        {
-          "type": "field",
-          "network": "tcp,udp",
-          "outboundTag": "proxy"
-        }
-      ]
-    }
-  },
-  {
-    "remarks": "🇺🇸 USA | VLESS",
-    "log": {
-      "loglevel": "warning"
-    },
-    "dns": {
-      "hosts": {
-        "localhost": "127.0.0.1",
-        "dns.google": [
-          "8.8.8.8",
-          "8.8.4.4"
-        ],
-        "cloudflare-dns.com": [
-          "1.1.1.1",
-          "1.0.0.1"
-        ]
-      },
-      "servers": [
-        {
-          "address": "localhost",
-          "domains": [
-            "full:localhost",
-            "domain:local",
-            "domain:lan",
-            "regexp:^[^.]+$"
-          ],
-          "skipFallback": true,
-          "queryStrategy": "UseIPv4",
-          "timeoutMs": 3000
-        },
-        {
-          "address": "https+local://common.dot.dns.yandex.net/dns-query",
-          "domains": [
-            "domain:ru",
-            "domain:su",
-            "domain:xn--p1ai",
-            "full:www.gstatic.com"
-          ],
-          "skipFallback": true,
-          "queryStrategy": "UseIPv4",
-          "timeoutMs": 3000
-        },
-        "1.1.1.1",
-        "8.8.8.8"
-      ],
-      "queryStrategy": "UseIPv4"
-    },
-    "inbounds": [
-      {
-        "tag": "socks-in",
-        "listen": "127.0.0.1",
-        "port": 10808,
-        "protocol": "socks",
-        "settings": {
-          "auth": "noauth",
-          "udp": true
-        },
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      },
-      {
-        "tag": "http-in",
-        "listen": "127.0.0.1",
-        "port": 10809,
-        "protocol": "http",
-        "sniffing": {
-          "enabled": true,
-          "destOverride": [
-            "http",
-            "tls",
-            "quic"
-          ]
-        }
-      }
-    ],
-    "outbounds": [
-      {
-        "tag": "proxy",
-        "protocol": "vless",
-        "settings": {
-          "address": "52.210.161.191",
-          "port": 31016,
-          "id": "a4b3ebb6-1bc4-452b-a30b-c3815dccf9ec",
-          "encryption": "none"
-        },
-        "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "aws.amazon.com",
-            "fingerprint": "chrome",
-            "publicKey": "7bYUXf_BxTl2tokOjrHmVKS9QxJi65s_kdsLrUfGqWQ",
-            "shortId": "b6195160d1118229"
-          },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
             "tcpKeepAliveInterval": 60

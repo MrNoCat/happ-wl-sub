@@ -1,7 +1,7 @@
 #profile-title: m3owmeres ⚡Антиз Hy2
 #profile-update-interval: 2
 #ping-type: proxy-head
-#proxy-ping-mode: keepalive
+#proxy-ping-mode: default
 #proxy-ping-timeout: 10
 #check-url-via-proxy: https://www.gstatic.com/generate_204
 #ping-result: time

@@ -69,17 +69,28 @@ def probe_sla_latency_ms(probe: "ProbeResult") -> float | None:
     return float(probe.total_https_ms) if probe.total_https_ms is not None else None
 
 
-def probe_passes_sla(probe: "ProbeResult", max_ms: float = 400.0) -> bool:
+def probe_passes_sla(
+    probe: "ProbeResult",
+    max_ms: float = 400.0,
+    max_cold_ms: float | None = None,
+) -> bool:
     """
     Single source of truth for the strict <= max_ms HTTPS HEAD threshold across
     FSM transitions, scoring, feeds, and metrics:
       - probe.success must be True
-      - ALL measured repeat latency metrics (P50, P95, Max) must be >= 0 and <= max_ms.
+      - ALL measured repeat latency metrics (P50, P95, Max) must be >= 0 and <= max_ms
+      - When max_cold_ms is provided and total_https_ms was measured, cold full HTTPS HEAD
+        must ALSO be <= max_cold_ms (eliminates multi-second cold handshakes that show n/a in Happ).
     """
     if not probe.success:
         return False
     sla_ms = probe_sla_latency_ms(probe)
-    return sla_ms is not None and 0.0 <= sla_ms <= max_ms
+    if sla_ms is None or not (0.0 <= sla_ms <= max_ms):
+        return False
+    if max_cold_ms is not None and probe.total_https_ms is not None:
+        if float(probe.total_https_ms) > max_cold_ms:
+            return False
+    return True
 
 
 @dataclass

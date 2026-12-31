@@ -84,6 +84,54 @@
     "outbounds": [
       {
         "tag": "proxy-1",
+        "protocol": "vless",
+        "settings": {
+          "address": "18.239.83.168",
+          "port": 443,
+          "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
+          "encryption": "none"
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "uk.marzex-special.sbs",
+            "fingerprint": "chrome",
+            "allowInsecure": false,
+            "alpn": [
+              "h3"
+            ]
+          },
+          "xhttpSettings": {
+            "path": "/",
+            "host": "uk.marzex-special.sbs",
+            "mode": "packet-up"
+          },
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60
+          }
+        }
+      },
+      {
+        "tag": "proxy-2",
+        "protocol": "shadowsocks",
+        "settings": {
+          "address": "173.232.201.9",
+          "port": 19999,
+          "method": "aes-256-gcm",
+          "password": "ZRpgaBeGxtENIXgvhpkZBKz9GnWRS2dYcx9O+a2iwN4="
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "sockopt": {
+            "tcpKeepAliveIdle": 300,
+            "tcpKeepAliveInterval": 60
+          }
+        }
+      },
+      {
+        "tag": "proxy-3",
         "protocol": "shadowsocks",
         "settings": {
           "address": "45.43.206.117",
@@ -100,48 +148,29 @@
         }
       },
       {
-        "tag": "proxy-2",
+        "tag": "proxy-4",
         "protocol": "vless",
         "settings": {
-          "address": "82.41.188.64",
+          "address": "18.239.83.146",
           "port": 443,
-          "id": "b1bf111a-d45f-4529-8461-c97ff9896513",
-          "encryption": "none",
-          "flow": "xtls-rprx-vision"
-        },
-        "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "1bb0c4t.nl19.velvetoak.icu",
-            "fingerprint": "firefox",
-            "publicKey": "2yMc-G_gAXg9FzU3NGFuIXdeHw9sHRoDDxOoBBeiRwQ",
-            "shortId": "e0c65b6bfb585c36",
-            "spiderX": "/"
-          },
-          "sockopt": {
-            "tcpKeepAliveIdle": 300,
-            "tcpKeepAliveInterval": 60
-          }
-        }
-      },
-      {
-        "tag": "proxy-3",
-        "protocol": "vless",
-        "settings": {
-          "address": "52.210.161.191",
-          "port": 31016,
-          "id": "a4b3ebb6-1bc4-452b-a30b-c3815dccf9ec",
+          "id": "3021ba56-3ed4-40b4-93a1-d5f4cee3d119",
           "encryption": "none"
         },
         "streamSettings": {
-          "network": "tcp",
-          "security": "reality",
-          "realitySettings": {
-            "serverName": "aws.amazon.com",
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "uk.marzex-special.sbs",
             "fingerprint": "chrome",
-            "publicKey": "7bYUXf_BxTl2tokOjrHmVKS9QxJi65s_kdsLrUfGqWQ",
-            "shortId": "b6195160d1118229"
+            "allowInsecure": false,
+            "alpn": [
+              "h3"
+            ]
+          },
+          "xhttpSettings": {
+            "path": "/",
+            "host": "uk.marzex-special.sbs",
+            "mode": "packet-up"
           },
           "sockopt": {
             "tcpKeepAliveIdle": 300,
@@ -168,9 +197,9 @@
       "pingConfig": {
         "destination": "https://www.gstatic.com/generate_204",
         "connectivity": "",
-        "interval": "15s",
+        "interval": "10s",
         "sampling": 2,
-        "timeout": "2s"
+        "timeout": "4s"
       }
     },
     "routing": {
