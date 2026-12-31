@@ -168,9 +168,14 @@ class TestSecurityAuditStage2(unittest.TestCase):
         self.assertTrue(os.path.isfile(sources_path))
         audited_prefixes = (
             "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/",
+            "https://raw.githubusercontent.com/whoahaow/rjsxrd/",
+            "https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/",
+            "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/",
+            "https://raw.githubusercontent.com/luxxuria/harvester/",
+            "https://raw.githubusercontent.com/FLAT447/v2ray-lists/",
+            "https://raw.githubusercontent.com/nikita29a/FreeProxyList/",
+            "https://raw.githubusercontent.com/histeenn/VLESS-PO-GRIBI/",
             "https://raw.githubusercontent.com/pie-with-jam/PulseProxy/",
-            "https://raw.githubusercontent.com/barry-far/V2ray-Config/",
-            "https://raw.githubusercontent.com/Danialsamadi/v2go/",
         )
         urls = []
         with open(sources_path, "r", encoding="utf-8") as f:
